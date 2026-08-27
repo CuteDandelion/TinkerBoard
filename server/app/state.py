@@ -8,9 +8,13 @@ from langgraph.graph.message import add_messages
 
 MAX_CYCLES = 3
 MAX_TOOL_CALLS_PER_WAVE = 12
+MAX_LOOKUPS_PER_TURN = 2
 MAX_TODOS = 20
 RECURSION_LIMIT = 40
-INNER_RECURSION_LIMIT = 30
+# Each action or lookup-only round uses execute_model -> tools -> tally. Keep
+# enough headroom for every permitted lookup plus the worst case where the
+# model emits one mutation at a time; the mutation cap remains unchanged.
+INNER_RECURSION_LIMIT = (MAX_TOOL_CALLS_PER_WAVE + MAX_LOOKUPS_PER_TURN) * 3 + 2
 
 TodoStatus = Literal["pending", "in_progress", "done", "failed"]
 

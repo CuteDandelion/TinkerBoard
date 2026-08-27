@@ -268,6 +268,185 @@ def test_execute_node_propagates_inner_recursion_failure(monkeypatch) -> None:
         asyncio.run(execute_node(state, {}))
 
 
+def test_execute_node_allows_the_full_bounded_tool_budget(monkeypatch) -> None:
+    todos = [
+        {
+            "id": str(index),
+            "title": f"Add Component {index} at {(index - 6) * 4},0",
+            "status": "pending",
+        }
+        for index in range(12)
+    ]
+
+    class FakeModel:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def ainvoke(self, _messages):
+            index = self.calls
+            self.calls += 1
+            return AIMessage(
+                content=" ",
+                tool_calls=[
+                    {
+                        "name": "add_item",
+                        "id": f"add-{index}",
+                        "args": {
+                            "name": f"Component {index}",
+                            "icon": "server",
+                            "x": (index - 6) * 4,
+                            "y": 0,
+                            "description": f"Handles architecture role {index}.",
+                        },
+                    }
+                ],
+            )
+
+    fake = FakeModel()
+    session = BoardSession(model=empty_model())
+    monkeypatch.setattr("app.nodes.execute._bound_model", lambda: fake)
+    monkeypatch.setattr("app.nodes.execute.emit", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.execute.emit_phase", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.execute.emit_todos", lambda *_a, **_k: None)
+    state: BoardState = {
+        "messages": [{"role": "user", "content": "Draw the approved architecture."}],
+        "diagram": session.model,
+        "todos": todos,
+        "observation": "",
+        "qa": {"ok": True, "issues": []},
+        "cycle": 0,
+        "tool_calls_this_wave": 0,
+    }
+
+    token = set_board(session)
+    try:
+        result = asyncio.run(
+            execute_node(state, {"configurable": {"board": session}})
+        )
+    finally:
+        reset_board(token)
+
+    assert fake.calls == 12
+    assert len(result["diagram"]["items"]) == 12
+    assert result["tool_calls_this_wave"] == 12
+    assert all(todo["status"] == "done" for todo in result["todos"])
+
+
+def test_execute_node_allows_lookup_rounds_before_a_bounded_architecture(monkeypatch) -> None:
+    names = ["CloudFront", "API Gateway", "Lambda", "VPC", "RDS"]
+    coords = [(-8, 4), (-4, 4), (0, 4), (0, 0), (4, 0)]
+    pairs = list(zip(names[:-1], names[1:], strict=True))
+    todos = [
+        {
+            "id": f"add-{index}",
+            "title": f"Add {name} at {x},{y}",
+            "status": "pending",
+        }
+        for index, (name, (x, y)) in enumerate(zip(names, coords, strict=True))
+    ] + [
+        {
+            "id": f"connect-{index}",
+            "title": f"Connect {left} to {right}",
+            "status": "pending",
+        }
+        for index, (left, right) in enumerate(pairs)
+    ]
+    calls = [
+        {"name": "search_icons", "id": "lookup-1", "args": {"query": "aws"}},
+        {"name": "search_icons", "id": "lookup-2", "args": {"query": "database"}},
+        {
+            "name": "add_rectangle",
+            "id": "zone-public",
+            "args": {
+                "from_x": -10,
+                "from_y": 2,
+                "to_x": -2,
+                "to_y": 6,
+                "label": "Public edge",
+                "color": "blue",
+            },
+        },
+        {
+            "name": "add_rectangle",
+            "id": "zone-data",
+            "args": {
+                "from_x": -2,
+                "from_y": -2,
+                "to_x": 6,
+                "to_y": 2,
+                "label": "Data",
+                "color": "green",
+            },
+        },
+        *[
+            {
+                "name": "add_item",
+                "id": f"tool-add-{index}",
+                "args": {
+                    "name": name,
+                    "icon": "server",
+                    "x": x,
+                    "y": y,
+                    "description": f"Handles the {name} architecture role.",
+                },
+            }
+            for index, (name, (x, y)) in enumerate(zip(names, coords, strict=True))
+        ],
+        *[
+            {
+                "name": "connect",
+                "id": f"tool-connect-{index}",
+                "args": {"from_name": left, "to_name": right},
+            }
+            for index, (left, right) in enumerate(pairs)
+        ],
+    ]
+
+    class FakeModel:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def ainvoke(self, _messages):
+            call = calls[self.calls]
+            self.calls += 1
+            return AIMessage(content=" ", tool_calls=[call])
+
+    fake = FakeModel()
+    session = BoardSession(model=empty_model())
+    monkeypatch.setattr("app.nodes.execute._bound_model", lambda: fake)
+    monkeypatch.setattr("app.nodes.execute.emit", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.execute.emit_phase", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.execute.emit_todos", lambda *_a, **_k: None)
+    state: BoardState = {
+        "messages": [{"role": "user", "content": "Draw the approved architecture."}],
+        "diagram": session.model,
+        "todos": todos,
+        "observation": "",
+        "qa": {"ok": True, "issues": []},
+        "cycle": 0,
+        "tool_calls_this_wave": 0,
+    }
+
+    token = set_board(session)
+    try:
+        result = asyncio.run(
+            execute_node(state, {"configurable": {"board": session}})
+        )
+    finally:
+        reset_board(token)
+
+    assert fake.calls == len(calls)
+    assert len(result["diagram"]["items"]) == 5
+    view = result["diagram"]["views"][0]
+    assert len(view["connectors"]) == 4
+    assert len(view["rectangles"]) >= 2
+    labels = [box["content"] for box in view["textBoxes"]]
+    assert "Public edge" in labels
+    assert "Data" in labels
+    assert result["tool_calls_this_wave"] == 11
+    assert all(todo["status"] == "done" for todo in result["todos"])
+
+
 def test_diagram_channel_allows_parallel_writes() -> None:
     def left(_state: BoardState) -> dict:
         return {"diagram": {"items": [{"name": "A"}]}}
@@ -622,15 +801,15 @@ def test_execute_prompt_requires_zones_after_approval() -> None:
     assert "textBoxes" in EXECUTE_PROMPT or "text boxes" in lowered
     assert "named" in lowered
     assert "never replace_diagram an existing architecture" in lowered
-    assert "one mutating tool per model step" in lowered
+    assert "batch pending mutating tools" in lowered
     assert "short role description" in lowered
     assert "capacity" in lowered
     assert "autoscale" in lowered
-    assert "do not batch three add_item" in lowered
+    assert "exact todo order" in lowered
     assert "distinct colors" in lowered
 
 
-def test_filter_tool_calls_keeps_one_mutating_and_lookups() -> None:
+def test_filter_tool_calls_keeps_bounded_mutating_calls_and_lookups() -> None:
     response = AIMessage(
         content=" ",
         tool_calls=[
@@ -667,12 +846,16 @@ def test_filter_tool_calls_keeps_one_mutating_and_lookups() -> None:
     out = _filter_tool_calls(response, remaining=12, lookups_left=2)
     assert out is not None
     names = [call["name"] for call in out.tool_calls]
-    assert names == ["add_item", "search_icons"]
+    assert names == ["add_item", "add_item", "connect", "search_icons"]
     assert out.tool_calls[0]["id"] == "a1"
     assert _filter_tool_calls(response, remaining=0, lookups_left=2) is None
     lookups_capped = _filter_tool_calls(response, remaining=12, lookups_left=0)
     assert lookups_capped is not None
-    assert [call["name"] for call in lookups_capped.tool_calls] == ["add_item"]
+    assert [call["name"] for call in lookups_capped.tool_calls] == [
+        "add_item",
+        "add_item",
+        "connect",
+    ]
     searches = AIMessage(
         content=" ",
         tool_calls=[
@@ -740,10 +923,10 @@ def test_filter_tool_calls_keeps_one_mutating_and_lookups() -> None:
             },
         ],
     )
-    one = _filter_tool_calls(batched, remaining=12, lookups_left=2)
-    assert one is not None
-    assert [call["name"] for call in one.tool_calls] == ["add_item"]
-    assert one.tool_calls[0]["id"] == "a1"
+    bounded = _filter_tool_calls(batched, remaining=2, lookups_left=2)
+    assert bounded is not None
+    assert [call["name"] for call in bounded.tool_calls] == ["add_item", "add_item"]
+    assert [call["id"] for call in bounded.tool_calls] == ["a1", "a2"]
     mixed = AIMessage(
         content=" ",
         tool_calls=[

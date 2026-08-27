@@ -52,6 +52,7 @@ from app.nodes.observe import (
 )
 from app.state import (
     INNER_RECURSION_LIMIT,
+    MAX_LOOKUPS_PER_TURN,
     MAX_TOOL_CALLS_PER_WAVE,
     BoardState,
     Todo,
@@ -68,7 +69,7 @@ Tools: search_icons, search_web, add_item, move_item, update_item, remove_item, 
 Rules:
 - Prefer named operations so the board grows as tools complete: add_item, connect, add_rectangle. Keep prior nodes unless asked to remove them.
 - Empty board + a new architecture: named add_item / connect / add_rectangle first. One replace_diagram is allowed only if the payload lands items AND connectors AND at least two trust-boundary rectangles, and only when the board is empty and no design was already approved.
-- After a design is approved, draw surgically: add_item / connect / add_rectangle, one mutating tool per model step. Do not dump the board with one replace_diagram.
+- After a design is approved, draw surgically with add_item / connect / add_rectangle. Batch pending mutating tools in exact todo order, bounded by the remaining action budget. Do not dump the board with one replace_diagram.
 - After approval, draw trust-boundary rectangles first, then place items inside those zones. Public vs data at minimum (>=2 rectangles). Do not skip rectangles.
 - Trust zones: rectangle is {id, from:{x,y}, to:{x,y}, color} with no title. Distinct colors (never the same color twice). Zone names go in compact `b` / textBoxes {id, tile, content}. Use add_rectangle(label=zone name, color=palette id) or add_text.
 - add_item requires a short role description on every item (one sentence: what this component does). When the architecture brief has scale, also include a capacity clause that names those numbers (autoscale, RPS, burst, concurrent herders, animals, gates, managed vs self-hosted). Never use "fixed size" as the only clause. Empty description fails. Surgical adds with no scale may omit the capacity clause.
@@ -78,7 +79,7 @@ Rules:
 - Unique item names. Sparse isometric grid, about 4–6 tiles apart. Avoid stacking.
 - Call search_icons at most twice per wave, then add_item / connect / add_rectangle. Do not search every AWS product. Unknown icons already fall back to "server".
 - search_web is optional: at most once per turn, for a short public fact. It does not mutate the board. Prefer board tools.
-- One mutating tool per model step so SSE can paint that component. Do not batch three add_item in one response. Lookups may ride along (at most two per wave) and do not use the mutating slot. Then stop that step.
+- Batch pending mutating tools in exact todo order. They execute sequentially so SSE still paints every component. Never exceed the remaining action budget. Lookups may ride along (at most two per wave) and do not use a mutating slot. Then stop that step.
 - If todos remain, you MUST call a mutating tool (add_item, move_item, add_rectangle, or connect). Never end a wave with only search_icons.
 - Stop when pending todos are done. Do not chatter.
 """
@@ -98,7 +99,6 @@ MUTATING_TOOLS = frozenset(
         "replace_diagram",
     }
 )
-MAX_LOOKUPS_PER_TURN = 2
 MAX_SEARCHES_PER_TURN = 1
 _AT_COORDS = re.compile(
     r"(?i)\s+at\s+([-+]?\d+(?:\.\d+)?)\s*,\s*([-+]?\d+(?:\.\d+)?)\s*$"
@@ -224,7 +224,7 @@ def _filter_tool_calls(
     lookups_left: int,
     searches_left: int = MAX_SEARCHES_PER_TURN,
 ) -> Any | None:
-    """Keep ≤1 mutating call per model step. Lookups do not use that slot."""
+    """Keep an ordered mutation batch within the hard wave budget."""
     calls = list(getattr(response, "tool_calls", None) or [])
     if not calls or remaining <= 0:
         return None
@@ -246,7 +246,7 @@ def _filter_tool_calls(
                 searches += 1
             lookups.append(call)
             continue
-        if mutate:
+        if len(mutate) >= remaining:
             continue
         if name == "replace_diagram" and named_present:
             continue
@@ -297,7 +297,8 @@ async def execute_model(state: BoardState) -> dict:
             "After approval, place items inside those zones. "
             "Draw at least two rectangles with distinct colors and textBox labels "
             "(public vs data at minimum). Do not skip rectangles. "
-            "Draw surgically: one add_item / connect / add_rectangle per step. "
+            "Draw surgically by batching pending add_item / connect / add_rectangle "
+            "calls in exact todo order. "
             "Do not call replace_diagram. Every add_item needs a short role description."
         )
     scale = brief_scale(_brief_for_rewrite(state.get("brief"), state.get("messages")))
@@ -311,7 +312,7 @@ async def execute_model(state: BoardState) -> dict:
         system += (
             "\nReplace was approved and the board was cleared. "
             "Draw the new design with add_item / connect / add_rectangle, "
-            "one mutating tool per step. Do not call replace_diagram."
+            "batching pending calls in exact todo order. Do not call replace_diagram."
         )
     if notes:
         system += f"\n{notes}"
@@ -349,7 +350,7 @@ async def execute_model(state: BoardState) -> dict:
     if response is None and remaining > 0:
         response = await _ask(
             system
-            + "\nDo not call search_icons, search_web, or get_diagram. Call one add_item, move_item, add_rectangle, or connect for the pending todos now. After approval, include at least two trust-boundary rectangles with distinct colors and textBox labels, place items inside the zones, and do not call replace_diagram."
+            + "\nDo not call search_icons, search_web, or get_diagram. Call the pending add_item, move_item, add_rectangle, or connect tools now in exact todo order, up to the remaining action budget. After approval, include at least two trust-boundary rectangles with distinct colors and textBox labels, place items inside the zones, and do not call replace_diagram."
         )
     if response is None:
         return {}
