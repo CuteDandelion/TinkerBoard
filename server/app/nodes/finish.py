@@ -311,7 +311,7 @@ _MISSING_THOUGHT_NOTE = "No reasoning field from the model."
 
 async def astream_speech(model: object, messages: list[object]) -> tuple[str, str]:
     """Stream thought then spoken. Spoken is required; thought is best-effort."""
-    remember_llm_call(list(messages))
+    remember_llm_call(list(messages), start=True)
     thought_seen = ""
     spoken_seen = ""
     raw_seen = ""

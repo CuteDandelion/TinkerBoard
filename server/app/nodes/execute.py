@@ -16,7 +16,7 @@ from langgraph.prebuilt.tool_node import ToolRuntime
 
 from app import diagram as diagram_ops
 from app.icons import icon_for_name, resolve_icon
-from app.llm import log_go_error, make_chat_model, timeout_s
+from app.llm import log_go_error, make_chat_model, remember_llm_call, timeout_s
 from app.nodes.common import (
     architecture_brief,
     brief_scale,
@@ -326,12 +326,13 @@ async def execute_model(state: BoardState) -> dict:
 
     async def _ask(system_text: str) -> Any | None:
         try:
+            payload = [{"role": "system", "content": system_text}, *transcript]
+            remember_llm_call(payload, start=True)
             raw = await asyncio.wait_for(
-                model.ainvoke(
-                    [{"role": "system", "content": system_text}, *transcript]
-                ),
+                model.ainvoke(payload),
                 timeout=timeout_s(),
             )
+            remember_llm_call(usage_source=raw)
         except Exception as exc:
             log_go_error(_log, exc, where="execute_model")
             return None

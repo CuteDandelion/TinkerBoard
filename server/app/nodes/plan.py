@@ -289,7 +289,7 @@ async def plan_node(state: BoardState) -> dict:
                 f"User request: {user}"
             )
             payload = [{"role": "system", "content": system}, *node_transcript(state)]
-            remember_llm_call(payload)
+            remember_llm_call(payload, start=True)
             response = await asyncio.wait_for(
                 model.ainvoke(payload),
                 timeout=timeout_s(),
@@ -318,7 +318,7 @@ async def plan_node(state: BoardState) -> dict:
                 f"{_snapshot(diagram)}\nUser request: {user}"
             )
             payload = [{"role": "system", "content": system}, *node_transcript(state)]
-            remember_llm_call(payload)
+            remember_llm_call(payload, start=True)
             response = await asyncio.wait_for(
                 model.ainvoke(payload),
                 timeout=timeout_s(),
@@ -357,7 +357,7 @@ async def plan_node(state: BoardState) -> dict:
     try:
         model = make_chat_model()
         payload = [{"role": "system", "content": system}, *node_transcript(state)]
-        remember_llm_call(payload)
+        remember_llm_call(payload, start=True)
         response = await asyncio.wait_for(
             model.ainvoke(payload),
             timeout=timeout_s(),

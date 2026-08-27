@@ -104,7 +104,7 @@ def _accumulate_content(seen: str, incoming: str) -> str:
 
 async def astream_propose(model: object, messages: list[object]) -> tuple[str, str]:
     """Stream reasoning live. Return (thought, JSON content). Never token-SSE JSON."""
-    remember_llm_call(list(messages))
+    remember_llm_call(list(messages), start=True)
     thought_seen = ""
     content_seen = ""
     async for chunk in model.astream(messages):
@@ -278,7 +278,6 @@ async def propose_node(state: BoardState) -> dict:
                     + " in a title or summary."
                 )
             payload = [{"role": "system", "content": system}, *node_transcript(state)]
-            remember_llm_call(payload)
             thought, raw = await asyncio.wait_for(
                 astream_propose(model, payload),
                 timeout=timeout_s(),

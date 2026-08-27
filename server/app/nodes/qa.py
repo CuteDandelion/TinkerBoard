@@ -7,7 +7,7 @@ import json
 import logging
 
 from app import diagram as diagram_ops
-from app.llm import log_go_error, make_chat_model, timeout_s
+from app.llm import log_go_error, make_chat_model, remember_llm_call, timeout_s
 from app.nodes.common import (
     emit_phase,
     emit_reasoning,
@@ -47,21 +47,22 @@ async def qa_node(state: BoardState) -> dict:
     )
     try:
         model = make_chat_model()
+        payload = [
+            {
+                "role": "system",
+                "content": (
+                    f"{QA_PROMPT}\nUser request: {user}\n"
+                    f"Observation: {state.get('observation') or '(none)'}\nBoard: {compact}"
+                ),
+            },
+            *go_messages(state.get("messages") or []),
+        ]
+        remember_llm_call(payload, start=True)
         response = await asyncio.wait_for(
-            model.ainvoke(
-                [
-                    {
-                        "role": "system",
-                        "content": (
-                            f"{QA_PROMPT}\nUser request: {user}\n"
-                            f"Observation: {state.get('observation') or '(none)'}\nBoard: {compact}"
-                        ),
-                    },
-                    *go_messages(state.get("messages") or []),
-                ]
-            ),
+            model.ainvoke(payload),
             timeout=timeout_s(),
         )
+        remember_llm_call(usage_source=response)
         emit_reasoning(response)
         payload = extract_json(message_text(response))
         if isinstance(payload, dict):

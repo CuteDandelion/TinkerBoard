@@ -70,6 +70,10 @@ export type DebugSnapshot = {
   tokensIn?: number
   tokensOut?: number
   window?: number
+  callCount?: number
+  runTokensIn?: number
+  runTokensOut?: number
+  peakTokensIn?: number
 }
 
 export type TraceSpan = {
@@ -515,6 +519,22 @@ export function parseDebug(data: unknown): Partial<DebugSnapshot> | null {
   const window = debugCount(rec.window)
   if (window != null) {
     next.window = window
+  }
+  const callCount = debugCount(rec.call_count ?? rec.callCount)
+  if (callCount != null) {
+    next.callCount = callCount
+  }
+  const runTokensIn = debugCount(rec.run_tokens_in ?? rec.runTokensIn)
+  if (runTokensIn != null) {
+    next.runTokensIn = runTokensIn
+  }
+  const runTokensOut = debugCount(rec.run_tokens_out ?? rec.runTokensOut)
+  if (runTokensOut != null) {
+    next.runTokensOut = runTokensOut
+  }
+  const peakTokensIn = debugCount(rec.peak_tokens_in ?? rec.peakTokensIn)
+  if (peakTokensIn != null) {
+    next.peakTokensIn = peakTokensIn
   }
   return Object.keys(next).length ? next : null
 }

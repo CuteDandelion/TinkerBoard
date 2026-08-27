@@ -899,6 +899,61 @@ div.working-row {
   margin-bottom: 0;
 }
 
+.context-summary {
+  margin-bottom: 8px;
+}
+
+.context-summary-label,
+.context-mix-title {
+  display: block;
+  margin: 0 0 4px;
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
+  font-size: var(--text-label);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.context-window {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.context-mix-title {
+  margin-top: 12px;
+}
+
+.context-slice {
+  margin-bottom: 8px;
+}
+
+.context-slice-line {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.context-slice-line span:last-child {
+  color: var(--ink);
+  text-align: right;
+}
+
+.context-slice-track {
+  height: 3px;
+  margin-top: 3px;
+  overflow: hidden;
+  background: var(--ink-hover);
+  border-radius: 999px;
+}
+
+.context-slice-fill {
+  display: block;
+  height: 100%;
+  background: var(--chlorite);
+  border-radius: inherit;
+}
+
 .inspector-thought {
   margin: 0 0 8px;
   white-space: pre-wrap;

@@ -22,6 +22,7 @@ from app.llm import (
     estimate_tokens,
     last_llm_messages,
     last_llm_usage,
+    llm_run_usage,
     log_go_error,
     mix_from_llm_messages,
     public_error,
@@ -103,6 +104,7 @@ def _debug_payload(
     options_tokens: int | None = None,
     thought_tokens: int | None = None,
     usage: dict[str, Any] | None = None,
+    run_usage: dict[str, Any] | None = None,
     estimated: bool = True,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {}
@@ -142,6 +144,16 @@ def _debug_payload(
             payload["window"] = min(1.0, tokens_in / CONTEXT_WINDOW_TOKENS)
         if isinstance(tokens_out, int) and tokens_out >= 0:
             payload["tokens_out"] = tokens_out
+    if run_usage:
+        for source, target in (
+            ("call_count", "call_count"),
+            ("run_prompt_tokens", "run_tokens_in"),
+            ("run_completion_tokens", "run_tokens_out"),
+            ("peak_prompt_tokens", "peak_tokens_in"),
+        ):
+            value = run_usage.get(source)
+            if isinstance(value, int) and value >= 0:
+                payload[target] = value
     return payload
 
 
@@ -690,6 +702,7 @@ async def stream_chat(
     session = BoardSession(model=diagram_ops.coerce_diagram(diagram))
     token = set_board(session)
     try:
+        remember_llm_call(clear=True)
         history = _history(messages)
         user = last_user_text(history)
         parsed_brief = coerce_brief(brief)
@@ -706,15 +719,13 @@ async def stream_chat(
         )
         graph = get_graph()
         usage: dict[str, Any] | None = None
-        estimated = True
-        remember_llm_call(clear=True)
 
         def snapshot() -> dict[str, Any]:
-            nonlocal usage, estimated
+            nonlocal usage
             live_usage = last_llm_usage()
             if live_usage:
                 usage = live_usage
-                estimated = False
+            run_usage = llm_run_usage()
             payload_messages = last_llm_messages()
             if payload_messages:
                 mix = mix_from_llm_messages(payload_messages)
@@ -724,13 +735,15 @@ async def stream_chat(
                     diagram_tokens=mix["diagram"] or None,
                     thought_tokens=mix["thought"] or None,
                     usage=usage,
-                    estimated=estimated,
+                    run_usage=run_usage,
+                    estimated=True,
                 )
             return _debug_payload(
                 history_tokens=estimate_tokens(go_messages(history)),
                 diagram_tokens=estimate_tokens(diagram_ops.to_compact(session.model)),
                 usage=usage,
-                estimated=estimated,
+                run_usage=run_usage,
+                estimated=True,
             )
 
         callbacks = _trace_callbacks()
@@ -781,7 +794,6 @@ async def stream_chat(
                                 for key, value in read.items()
                                 if isinstance(value, int)
                             }
-                            estimated = False
                             remember_llm_call(usage_source=usage)
                     if payload.get("diagram") is not None:
                         yield "diagram", diagram_ops.client_diagram(payload["diagram"])

@@ -7,6 +7,7 @@ import logging
 import math
 import os
 from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -43,11 +44,20 @@ _CONTEXT_LENGTH_TOKENS = (
     "requested a too large",
 )
 _TIMEOUT_TOKENS = ("timed out", "timeout", "deadline exceeded")
-_llm_messages: ContextVar[list[Any] | None] = ContextVar(
-    "tinkerboard_llm_messages", default=None
-)
-_llm_usage: ContextVar[dict[str, int] | None] = ContextVar(
-    "tinkerboard_llm_usage", default=None
+
+
+@dataclass
+class _LlmTracker:
+    messages: list[Any] | None = None
+    usage: dict[str, int] | None = None
+    call_count: int = 0
+    run_prompt_tokens: int = 0
+    run_completion_tokens: int = 0
+    peak_prompt_tokens: int = 0
+
+
+_llm_tracker: ContextVar[_LlmTracker | None] = ContextVar(
+    "tinkerboard_llm_tracker", default=None
 )
 
 
@@ -462,24 +472,57 @@ def remember_llm_call(
     usage_source: Any = None,
     *,
     clear: bool = False,
+    start: bool = False,
 ) -> None:
     if clear:
-        _llm_messages.set(None)
-        _llm_usage.set(None)
+        _llm_tracker.set(_LlmTracker())
         return
+    tracker = _llm_tracker.get()
+    if tracker is None:
+        tracker = _LlmTracker()
+        _llm_tracker.set(tracker)
+    if start:
+        tracker.call_count += 1
+        tracker.usage = None
     if messages is not None:
-        _llm_messages.set(list(messages))
+        tracker.messages = list(messages)
     ints = _usage_ints(usage_source)
     if ints:
-        _llm_usage.set(ints)
+        if tracker.call_count == 0:
+            # Supports provider usage found on graph output when the model call
+            # itself is outside the instrumented helper path.
+            tracker.call_count = 1
+        prior = tracker.usage or {}
+        prompt = ints.get("prompt_tokens")
+        completion = ints.get("completion_tokens")
+        if isinstance(prompt, int):
+            tracker.run_prompt_tokens += prompt - int(prior.get("prompt_tokens") or 0)
+            tracker.peak_prompt_tokens = max(tracker.peak_prompt_tokens, prompt)
+        if isinstance(completion, int):
+            tracker.run_completion_tokens += completion - int(
+                prior.get("completion_tokens") or 0
+            )
+        tracker.usage = ints
 
 
 def last_llm_messages() -> list[Any] | None:
-    return _llm_messages.get()
+    tracker = _llm_tracker.get()
+    return list(tracker.messages) if tracker and tracker.messages is not None else None
 
 
 def last_llm_usage() -> dict[str, int] | None:
-    return _llm_usage.get()
+    tracker = _llm_tracker.get()
+    return dict(tracker.usage) if tracker and tracker.usage is not None else None
+
+
+def llm_run_usage() -> dict[str, int]:
+    tracker = _llm_tracker.get() or _LlmTracker()
+    return {
+        "call_count": tracker.call_count,
+        "run_prompt_tokens": tracker.run_prompt_tokens,
+        "run_completion_tokens": tracker.run_completion_tokens,
+        "peak_prompt_tokens": tracker.peak_prompt_tokens,
+    }
 
 
 def _error_blob(exc: BaseException) -> str:

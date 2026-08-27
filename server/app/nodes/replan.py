@@ -8,7 +8,7 @@ import logging
 import re
 
 from app import diagram as diagram_ops
-from app.llm import log_go_error, make_chat_model, timeout_s
+from app.llm import log_go_error, make_chat_model, remember_llm_call, timeout_s
 from app.nodes.common import (
     emit_phase,
     emit_reasoning,
@@ -75,12 +75,16 @@ async def replan_node(state: BoardState) -> dict:
     suggested: list[Todo] = []
     try:
         model = make_chat_model()
+        payload = [
+            {"role": "system", "content": system},
+            *go_messages(state.get("messages") or []),
+        ]
+        remember_llm_call(payload, start=True)
         response = await asyncio.wait_for(
-            model.ainvoke(
-                [{"role": "system", "content": system}, *go_messages(state.get("messages") or [])]
-            ),
+            model.ainvoke(payload),
             timeout=timeout_s(),
         )
+        remember_llm_call(usage_source=response)
         emit_reasoning(response)
         suggested = sanitize_todos(
             parse_todos(message_text(response), limit=MAX_TODOS),

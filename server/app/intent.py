@@ -8,7 +8,7 @@ import logging
 import re
 from typing import Any, Literal
 
-from app.llm import log_go_error, make_chat_model, timeout_s
+from app.llm import log_go_error, make_chat_model, remember_llm_call, timeout_s
 from app.nodes.common import (
     coerce_brief,
     emit_reasoning,
@@ -232,15 +232,16 @@ async def classify_intent(
     )
     try:
         model = make_chat_model()
+        payload = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": (user_text or " ").strip() or " "},
+        ]
+        remember_llm_call(payload, start=True)
         response = await asyncio.wait_for(
-            model.ainvoke(
-                [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": (user_text or " ").strip() or " "},
-                ]
-            ),
+            model.ainvoke(payload),
             timeout=timeout_s(),
         )
+        remember_llm_call(usage_source=response)
         emit_reasoning(response)
         label = parse_intent(message_text(response))
         if label:

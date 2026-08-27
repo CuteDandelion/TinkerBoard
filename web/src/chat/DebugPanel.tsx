@@ -24,7 +24,15 @@ function sliceRow(slice: DebugSlice | undefined): string | null {
     return null
   }
   const unit = slice.est ? 'est. tokens' : 'tokens'
-  return `${slice.tokens} ${unit} (${slice.percent}%)`
+  return `${formatTokens(slice.tokens)} ${unit} (${slice.percent}%)`
+}
+
+function formatTokens(value: number): string {
+  return value.toLocaleString('en-US')
+}
+
+function windowPercent(tokens: number): string {
+  return ((100 * tokens) / CONTEXT_WINDOW_TOKENS).toFixed(1)
 }
 
 function InspectorIcon() {
@@ -75,27 +83,69 @@ function ContextPane({ snapshot }: { snapshot: DebugSnapshot | null }) {
   const slices = snapshot?.slices
   const rows = SLICE_ROWS.flatMap((row) => {
     const text = sliceRow(slices?.[row.key])
-    return text ? [{ label: row.label, text }] : []
+    return text ? [{ key: row.key, label: row.label, text }] : []
   })
   const tokensIn = snapshot?.tokensIn
   const tokensOut = snapshot?.tokensOut
+  const callCount = snapshot?.callCount
+  const peakTokensIn = snapshot?.peakTokensIn
+  const runTokensIn = snapshot?.runTokensIn
+  const runTokensOut = snapshot?.runTokensOut
   const total = mixTotal(slices)
   const headline =
     typeof tokensIn === 'number'
-      ? `${tokensIn} / ${CONTEXT_WINDOW_TOKENS}`
+      ? `${formatTokens(tokensIn)} / ${formatTokens(CONTEXT_WINDOW_TOKENS)} tokens (${windowPercent(tokensIn)}%)`
       : total > 0
-        ? `est ${total} / ${CONTEXT_WINDOW_TOKENS}`
+        ? `est. ${formatTokens(total)} / ${formatTokens(CONTEXT_WINDOW_TOKENS)} tokens (${windowPercent(total)}%)`
         : null
   return (
     <section className="inspector-pane" data-inspector-context>
       <h2 className="inspector-pane-title">Context</h2>
       <div className="inspector-pane-body">
-        {headline ? <p data-inspector-window>{headline}</p> : null}
-        {typeof tokensOut === 'number' ? <p>tokens out: {tokensOut}</p> : null}
-        {rows.map((row) => (
-          <p key={row.label}>
-            {row.label}: {row.text}
+        {headline ? (
+          <div className="context-summary">
+            <span className="context-summary-label">
+              Current call
+              {typeof callCount === 'number' && callCount > 0 ? ` · Model call ${callCount}` : ''}
+            </span>
+            <p className="context-window" data-inspector-window>
+              {headline}
+            </p>
+          </div>
+        ) : null}
+        {typeof peakTokensIn === 'number' && peakTokensIn > 0 ? (
+          <p>
+            Peak this run: {formatTokens(peakTokensIn)} /{' '}
+            {formatTokens(CONTEXT_WINDOW_TOKENS)} ({windowPercent(peakTokensIn)}%)
           </p>
+        ) : null}
+        {typeof runTokensIn === 'number' || typeof runTokensOut === 'number' ? (
+          <p>
+            Run total: {formatTokens(runTokensIn ?? 0)} in ·{' '}
+            {formatTokens(runTokensOut ?? 0)} out
+          </p>
+        ) : null}
+        {typeof tokensOut === 'number' ? (
+          <p>Current output: {formatTokens(tokensOut)} tokens</p>
+        ) : null}
+        {rows.length ? <h3 className="context-mix-title">Estimated distribution</h3> : null}
+        {rows.map((row) => (
+          <div
+            className="context-slice"
+            data-context-slice={row.key}
+            key={row.key}
+          >
+            <div className="context-slice-line">
+              <span>{row.label}</span>
+              <span>{row.text}</span>
+            </div>
+            <div className="context-slice-track" aria-hidden="true">
+              <span
+                className="context-slice-fill"
+                style={{ width: `${slices?.[row.key]?.percent ?? 0}%` }}
+              />
+            </div>
+          </div>
         ))}
       </div>
     </section>

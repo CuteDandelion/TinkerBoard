@@ -1348,17 +1348,21 @@ test('inspector is hidden until opened and shows context thought and trace', asy
           event: 'debug',
           data: {
             slices: {
-              system: { tokens: 20, percent: 26 },
-              history: { tokens: 40, percent: 53 },
-              diagram: { tokens: 10, percent: 13 },
-              thought: { tokens: 6, percent: 8 },
+              system: { tokens: 4000, percent: 12, est: true },
+              history: { tokens: 20000, percent: 63, est: true },
+              diagram: { tokens: 4000, percent: 13, est: true },
+              thought: { tokens: 4000, percent: 12, est: true },
             },
-            tokens_in: 40,
-            tokens_out: 8,
-            window: 40 / 128000,
+            tokens_in: 32000,
+            tokens_out: 800,
+            window: 32000 / 128000,
+            call_count: 2,
+            run_tokens_in: 48000,
+            run_tokens_out: 1200,
+            peak_tokens_in: 32000,
           },
         },
-        { event: 'done', data: { tokens_in: 40, tokens_out: 8 } },
+        { event: 'done', data: { tokens_in: 32000, tokens_out: 800 } },
       ]),
     })
   })
@@ -1372,13 +1376,29 @@ test('inspector is hidden until opened and shows context thought and trace', asy
   await expect(page.locator('[data-inspector-trace]')).toContainText('llm')
   await expect(page.locator('[data-inspector-trace]')).toContainText('finish')
   await expect(page.locator('[data-trace-node][data-trace-type="llm"]')).toBeVisible()
-  await expect(page.locator('[data-inspector-window]')).toHaveText('40 / 128000')
-  await expect(page.locator('[data-inspector-context]')).toContainText('40 / 128000')
-  await expect(page.locator('[data-inspector-context]')).toContainText('tokens out: 8')
+  await expect(page.locator('[data-inspector-window]')).toHaveText(
+    '32,000 / 128,000 tokens (25.0%)',
+  )
+  await expect(page.locator('[data-inspector-context]')).toContainText('Current call')
+  await expect(page.locator('[data-inspector-context]')).toContainText('Model call 2')
+  await expect(page.locator('[data-inspector-context]')).toContainText(
+    'Peak this run: 32,000 / 128,000 (25.0%)',
+  )
+  await expect(page.locator('[data-inspector-context]')).toContainText(
+    'Run total: 48,000 in · 1,200 out',
+  )
+  await expect(page.locator('[data-inspector-context]')).toContainText(
+    'Current output: 800 tokens',
+  )
+  await expect(page.locator('[data-inspector-context]')).toContainText(
+    'Estimated distribution',
+  )
   await expect(page.locator('[data-inspector-context]')).toContainText('System')
   await expect(page.locator('[data-inspector-context]')).toContainText('History')
   await expect(page.locator('[data-inspector-context]')).toContainText('Thought')
-  await expect(page.locator('[data-inspector-context]')).not.toContainText(/est/)
+  await expect(page.locator('[data-context-slice="history"]')).toContainText(
+    '20,000 est. tokens (63%)',
+  )
   await expect(page.locator('[data-inspector]')).not.toContainText(/unknown/i)
   await expect(page.locator('[data-inspector]')).not.toContainText(/Compact soon/i)
   await expect(page.locator('[data-inspector]')).not.toContainText(/\d+ B \(/)
@@ -1400,4 +1420,3 @@ test('inspector is hidden until opened and shows context thought and trace', asy
   await page.keyboard.press('`')
   await expect(page.locator('[data-inspector]')).toHaveCount(0)
 })
-

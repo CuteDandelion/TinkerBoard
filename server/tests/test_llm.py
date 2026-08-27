@@ -12,6 +12,8 @@ from app.llm import (
     estimate_tokens,
     is_window_or_timeout_error,
     judge_model_name,
+    llm_run_usage,
+    last_llm_usage,
     make_chat_model,
     mix_from_llm_messages,
     model_name,
@@ -19,6 +21,7 @@ from app.llm import (
     prompt_bytes,
     public_error,
     read_usage,
+    remember_llm_call,
     reasoning_delta_from_openai_chunk,
     timeout_s,
 )
@@ -218,6 +221,46 @@ def test_copy_usage_onto_spoken_message() -> None:
         "prompt_tokens": "unknown",
         "completion_tokens": "unknown",
     }
+
+
+def test_remember_llm_call_tracks_current_peak_and_run_totals_once() -> None:
+    remember_llm_call(clear=True)
+    first = [{"role": "user", "content": "first"}]
+    second = [{"role": "user", "content": "second"}]
+
+    remember_llm_call(
+        first,
+        {"prompt_tokens": 32_000, "completion_tokens": 1_200},
+        start=True,
+    )
+    # Streaming/final metadata can repeat. It must replace this call's usage,
+    # not count as another model call.
+    remember_llm_call(
+        usage_source={"prompt_tokens": 32_000, "completion_tokens": 1_200}
+    )
+    assert last_llm_usage() == {
+        "prompt_tokens": 32_000,
+        "completion_tokens": 1_200,
+    }
+    assert llm_run_usage() == {
+        "call_count": 1,
+        "run_prompt_tokens": 32_000,
+        "run_completion_tokens": 1_200,
+        "peak_prompt_tokens": 32_000,
+    }
+
+    remember_llm_call(second, start=True)
+    assert last_llm_usage() is None
+    remember_llm_call(
+        usage_source={"prompt_tokens": 24_000, "completion_tokens": 800}
+    )
+    assert llm_run_usage() == {
+        "call_count": 2,
+        "run_prompt_tokens": 56_000,
+        "run_completion_tokens": 2_000,
+        "peak_prompt_tokens": 32_000,
+    }
+    remember_llm_call(clear=True)
 
 
 def test_mix_from_llm_messages_is_payload_not_post_body() -> None:

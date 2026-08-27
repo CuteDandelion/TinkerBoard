@@ -346,7 +346,11 @@ def test_stream_chat_debug_includes_usage_and_compact_mix(monkeypatch) -> None:
     assert last["tokens_in"] == 40
     assert last["tokens_out"] == 8
     assert last["window"] == 40 / 128000
-    assert "est" not in last["slices"]["history"]
+    assert last["call_count"] == 1
+    assert last["run_tokens_in"] == 40
+    assert last["run_tokens_out"] == 8
+    assert last["peak_tokens_in"] == 40
+    assert last["slices"]["history"]["est"] is True
     model = coerce_diagram(diagram)
     compact_tokens = estimate_tokens(to_compact(model))
     assert last["slices"]["diagram"]["tokens"] == compact_tokens
