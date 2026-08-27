@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter
 from typing import Any
@@ -15,17 +16,11 @@ from app.nodes.common import (
     is_lookup_todo_title,
     last_user_text,
     lookup_calls_from_messages,
+    parse_add_todo,
     upsert_lookup_todo,
 )
 from app.state import BoardState, Todo
 
-_ADD = re.compile(
-    r"(?i)^add\s+(?:an?\s+|the\s+)?(.+?)(?:\s+at\s+[-+]?\d+(?:\.\d+)?\s*,\s*[-+]?\d+(?:\.\d+)?)?$"
-)
-_ADD_AT = re.compile(
-    r"(?i)^add\s+(?:an?\s+|the\s+)?(.+?)\s+at\s+"
-    r"([-+]?\d+(?:\.\d+)?)\s*,\s*([-+]?\d+(?:\.\d+)?)\s*[.!?]*$"
-)
 _CONNECT = re.compile(r"(?i)^connect\s+(.+?)\s+to\s+(.+)$")
 _REMOVE = re.compile(r"(?i)^(?:remove|delete)\s+(.+)$")
 _MOVE = re.compile(r"(?i)^move\s+(.+?)(?:\s+to\b|\s+at\b|$)")
@@ -157,17 +152,17 @@ def _wants_connections(user_text: str, todos: list[Todo]) -> bool:
 
 
 def add_todo_name(title: str) -> str | None:
-    match = _ADD.match((title or "").strip())
-    if not match:
+    parsed = parse_add_todo(title)
+    if not parsed:
         return None
-    return match.group(1).strip()
+    return parsed[0]
 
 
 def add_todo_target(title: str) -> tuple[str, float, float] | None:
-    match = _ADD_AT.match((title or "").strip())
-    if not match:
+    parsed = parse_add_todo(title)
+    if not parsed or parsed[1] is None or parsed[2] is None:
         return None
-    return match.group(1).strip(), float(match.group(2)), float(match.group(3))
+    return parsed[0], parsed[1], parsed[2]
 
 
 def connect_todo_names(title: str) -> tuple[str, str] | None:
@@ -192,6 +187,11 @@ _REPAIR_TOKENS = (
     "no connector",
     "broken connector",
     "wrong position",
+    "planned component",
+    "planned connection",
+    "trust zones",
+    "region conflict",
+    "excluded technology",
 )
 _NO_ITEM_NAMED = re.compile(r"(?i)no item named\s+(.+)")
 
@@ -298,6 +298,108 @@ def validate_diagram(
         added = add_todo_name(todo.get("title") or "")
         if added and _norm(added) not in present:
             issues.append(f"no item named {added}")
+
+    return issues
+
+
+_REGION = re.compile(
+    r"(?i)\b(?:af|ap|ca|eu|il|me|mx|sa|us(?:-gov)?)-"
+    r"(?:central|east|north|northeast|northwest|south|southeast|southwest|west)-\d\b"
+)
+
+
+def _region_names(value: Any) -> set[str]:
+    if isinstance(value, str):
+        blob = value
+    else:
+        try:
+            blob = json.dumps(value, ensure_ascii=False)
+        except (TypeError, ValueError):
+            blob = str(value or "")
+    return {match.lower() for match in _REGION.findall(blob)}
+
+
+def _diagram_contract_text(diagram: dict[str, Any]) -> str:
+    parts = [str(diagram.get("title") or "")]
+    for item in diagram.get("items") or []:
+        if isinstance(item, dict):
+            parts.extend(
+                [str(item.get("name") or ""), str(item.get("description") or "")]
+            )
+    for view in diagram.get("views") or []:
+        if not isinstance(view, dict):
+            continue
+        for box in view.get("textBoxes") or []:
+            if isinstance(box, dict):
+                parts.append(str(box.get("content") or ""))
+        for connector in view.get("connectors") or []:
+            if isinstance(connector, dict):
+                parts.append(str(connector.get("description") or ""))
+    return "\n".join(part for part in parts if part)
+
+
+def validate_architecture_contract(
+    diagram: dict[str, Any],
+    todos: list[Todo] | None = None,
+    *,
+    brief: dict[str, Any] | None = None,
+    banned: frozenset[str] | set[str] | None = None,
+) -> list[str]:
+    """Check approved-plan facts that a model critic is not allowed to waive."""
+    todos = todos or []
+    issues: list[str] = []
+    present = _name_set(diagram)
+    planned_adds: list[str] = []
+
+    for todo in todos:
+        title = str(todo.get("title") or "")
+        added = add_todo_name(title)
+        if added:
+            planned_adds.append(added)
+            if _match_present(present, added) is None:
+                issues.append(f"planned component {added} is missing")
+            continue
+        pair = connect_todo_names(title)
+        if pair is None:
+            continue
+        left = _match_present(present, pair[0])
+        right = _match_present(present, pair[1])
+        if left is None or right is None or frozenset({left, right}) not in _connector_pairs(
+            diagram
+        ):
+            issues.append(f"planned connection {pair[0]} to {pair[1]} is missing")
+
+    zones = list((brief or {}).get("zones") or [])
+    required_zones = 2 if len(zones) >= 2 or len(planned_adds) >= 4 else 0
+    if required_zones:
+        view = (diagram.get("views") or [{}])[0]
+        actual_zones = len(view.get("rectangles") or []) if isinstance(view, dict) else 0
+        if actual_zones < required_zones:
+            issues.append(
+                f"architecture needs at least {required_zones} trust zones; "
+                f"board has {actual_zones}"
+            )
+
+    expected_regions = _region_names(brief or {})
+    board_text = _diagram_contract_text(diagram)
+    board_regions = _region_names(board_text)
+    unexpected_regions = sorted(board_regions - expected_regions) if expected_regions else []
+    if unexpected_regions:
+        issues.append(
+            "region conflict: plan requires "
+            + ", ".join(sorted(expected_regions))
+            + " but board shows "
+            + ", ".join(unexpected_regions)
+        )
+
+    board_blob = board_text.lower()
+    present_bans = sorted(
+        token
+        for token in (banned or set())
+        if re.search(rf"(?<![a-z0-9]){re.escape(token.lower())}(?![a-z0-9])", board_blob)
+    )
+    if present_bans:
+        issues.append(f"excluded technology present: {', '.join(present_bans)}")
 
     return issues
 

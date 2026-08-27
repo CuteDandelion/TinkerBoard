@@ -4,6 +4,7 @@ import json
 import pytest
 from langchain.messages import AIMessage
 
+from app.diagram import add_item, empty_model
 from app.graph import after_plan, after_start, _initial_state
 from app.nodes.common import (
     PLAN_CONFIRM_TITLE,
@@ -17,6 +18,7 @@ from app.nodes.common import (
     needs_replace_approval,
     plan_approval_options,
     plan_todos_from_options,
+    preflight_plan_layout,
     sanitize_todos,
 )
 from app.nodes.plan import plan_node
@@ -133,6 +135,82 @@ def test_sanitize_todos_fits_lookups_and_mutations_at_max() -> None:
     assert len(todos) == MAX_TODOS
     assert "Search icons for alb" in titles
     assert "Search the web for current AWS CDN guidance" in titles
+
+
+def test_plan_preflights_colliding_add_coordinates_before_confirmation(
+    monkeypatch,
+) -> None:
+    class FakeModel:
+        async def ainvoke(self, _messages):
+            return AIMessage(
+                content=(
+                    '{"todos":['
+                    '{"id":"1","title":"Add API at 0,0"},'
+                    '{"id":"2","title":"Add Lambda at 2,0"},'
+                    '{"id":"3","title":"Connect API to Lambda"}'
+                    "]}"
+                )
+            )
+
+    monkeypatch.setattr("app.nodes.plan.make_chat_model", lambda: FakeModel())
+    monkeypatch.setattr("app.nodes.plan.emit_phase", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.plan.emit_todos", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.plan.emit_choices", lambda *_a, **_k: None)
+    state = _state("Add an API and Lambda, connected.")
+    state["diagram"] = empty_model()
+    state["intent"] = "surgical"
+    result = asyncio.run(plan_node(state))
+
+    assert [todo["title"] for todo in result["todos"]] == [
+        "Add API at 0,0",
+        "Add Lambda at 3,0",
+        "Connect API to Lambda",
+    ]
+    assert plan_todos_from_options(result["options"]) == result["todos"]
+
+
+def test_preflight_normalizes_coordinate_less_and_punctuated_adds() -> None:
+    coordinate_less = preflight_plan_layout(
+        [{"id": "1", "title": "Add Redis", "status": "pending"}],
+        empty_model(),
+    )
+    punctuated = preflight_plan_layout(
+        [
+            {"id": "1", "title": "Add API at 0,0.", "status": "pending"},
+            {"id": "2", "title": "Add Lambda at 2,0.", "status": "pending"},
+        ],
+        empty_model(),
+    )
+
+    assert coordinate_less[0]["title"] == "Add Redis at -8,4"
+    assert [todo["title"] for todo in punctuated] == [
+        "Add API at 0,0",
+        "Add Lambda at 3,0",
+    ]
+
+
+def test_approved_replacement_preflights_against_an_empty_board(monkeypatch) -> None:
+    class FakeModel:
+        async def ainvoke(self, _messages):
+            return AIMessage(content='{"todos":[{"id":"1","title":"Add Redis"}]}')
+
+    existing, _ = add_item(empty_model(), "Redis", "server", "old cache", 0, 0)
+    state = _state("Build the approved fresh Redis design.")
+    state["diagram"] = existing
+    state["intent"] = "architecture"
+    state["replace_approved"] = True
+    monkeypatch.setattr("app.nodes.plan.make_chat_model", lambda: FakeModel())
+    monkeypatch.setattr("app.nodes.plan.emit_phase", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.plan.emit_todos", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.plan.emit_choices", lambda *_a, **_k: None)
+
+    result = asyncio.run(plan_node(state))
+
+    assert result["todos"] == [
+        {"id": "1", "title": "Add Redis at -8,4", "status": "pending"}
+    ]
+    assert result["options"][0]["id"] == "do-it-replace"
+    assert result["options"][0]["tradeoffs"] == ["Wipes existing nodes"]
 
 
 def test_plan_rejects_raw_user_sentence(monkeypatch) -> None:

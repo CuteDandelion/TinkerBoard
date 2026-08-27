@@ -9,6 +9,7 @@ import logging
 from app import diagram as diagram_ops
 from app.llm import log_go_error, make_chat_model, remember_llm_call, timeout_s
 from app.nodes.common import (
+    constraint_ban_from_messages,
     emit,
     emit_phase,
     emit_reasoning,
@@ -17,7 +18,11 @@ from app.nodes.common import (
     last_user_text,
     message_text,
 )
-from app.nodes.observe import is_repairable_issue, validate_diagram
+from app.nodes.observe import (
+    is_repairable_issue,
+    validate_architecture_contract,
+    validate_diagram,
+)
 from app.state import BoardState
 
 _log = logging.getLogger("tinkerboard.graph")
@@ -41,20 +46,42 @@ async def qa_node(state: BoardState) -> dict:
     user = last_user_text(state.get("messages") or [])
     heuristic = validate_diagram(diagram, list(state.get("todos") or []), user)
     issues: list[str] = list(heuristic)
+    if state.get("plan_approved"):
+        for issue in validate_architecture_contract(
+            diagram,
+            list(state.get("todos") or []),
+            brief=state.get("brief"),
+            banned=constraint_ban_from_messages(state.get("messages") or []),
+        ):
+            if issue not in issues:
+                issues.append(issue)
     compact = json.dumps(
         diagram_ops.to_compact(diagram),
         ensure_ascii=False,
         separators=(",", ":"),
     )
+    review_context = (
+        f"{QA_PROMPT}\nUser request: {user}\n"
+        f"Observation: {state.get('observation') or '(none)'}\nBoard: {compact}"
+    )
+    if state.get("plan_approved"):
+        canonical = [
+            str(todo.get("title") or "").strip()
+            for todo in state.get("todos") or []
+            if str(todo.get("title") or "").strip()
+        ]
+        review_context += (
+            "\nApproved plan is canonical: "
+            + "; ".join(canonical[:12])
+            + ". Do not flag earlier coordinate wording that the approved layout "
+            "preflight adjusted. Compare the board to this plan."
+        )
     try:
         model = make_chat_model()
         payload = [
             {
                 "role": "system",
-                "content": (
-                    f"{QA_PROMPT}\nUser request: {user}\n"
-                    f"Observation: {state.get('observation') or '(none)'}\nBoard: {compact}"
-                ),
+                "content": review_context,
             },
             *go_messages(state.get("messages") or []),
         ]

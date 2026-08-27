@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 
+from app.diagram import empty_model
 from app.graph import after_plan, after_propose, after_start
 from app.nodes.common import (
     PLAN_CONFIRM_TITLE,
@@ -11,6 +12,7 @@ from app.nodes.common import (
     needs_architecture_choices,
     needs_replace_approval,
     parse_options,
+    plan_todos_from_options,
 )
 from app.nodes.propose import propose_node
 from app.state import BoardState, Todo
@@ -280,6 +282,57 @@ def test_propose_choice_uses_option_todos(monkeypatch) -> None:
     assert [option["title"] for option in result["options"]] == [PLAN_CONFIRM_TITLE]
     assert not any(option["id"] == "change-plan" for option in result["options"])
     assert after_propose(merged) == "await_choice"  # type: ignore[arg-type]
+
+
+def test_propose_choice_preflights_layout_before_showing_the_plan(monkeypatch) -> None:
+    def boom():
+        raise AssertionError("a selected option should not need another model call")
+
+    options = [
+        {
+            "id": "a",
+            "key": 1,
+            "title": "Selected",
+            "summary": "API and Lambda",
+            "tradeoffs": ["Simple", "AWS specific"],
+            "zones": ["Public", "Application"],
+            "todos": [
+                {"id": "1", "title": "Add API at 0,0", "status": "pending"},
+                {"id": "2", "title": "Add Lambda at 2,0", "status": "pending"},
+                {"id": "3", "title": "Connect API to Lambda", "status": "pending"},
+            ],
+        },
+        {
+            "id": "b",
+            "key": 2,
+            "title": "Alternative",
+            "summary": "A different shape",
+            "tradeoffs": ["Different", "More work"],
+            "zones": ["Public", "Data"],
+            "todos": [
+                {"id": "1", "title": "Add ALB at 0,0", "status": "pending"},
+                {"id": "2", "title": "Add ECS at 4,0", "status": "pending"},
+            ],
+        },
+    ]
+    monkeypatch.setattr("app.nodes.propose.make_chat_model", boom)
+    monkeypatch.setattr("app.nodes.propose.emit_phase", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.propose.emit_todos", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.propose.emit_brief", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.propose.emit_choices", lambda *_a, **_k: None)
+
+    result = asyncio.run(
+        propose_node(
+            _state(PHOTO, diagram=empty_model(), choice=1, options=options)
+        )
+    )
+
+    assert [todo["title"] for todo in result["todos"]] == [
+        "Add API at 0,0",
+        "Add Lambda at 3,0",
+        "Connect API to Lambda",
+    ]
+    assert plan_todos_from_options(result["options"]) == result["todos"]
 
 
 def test_propose_choice_with_echoed_options_skips_llm_and_draws(monkeypatch) -> None:

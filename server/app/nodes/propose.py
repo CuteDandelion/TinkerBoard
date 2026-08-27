@@ -38,6 +38,7 @@ from app.nodes.common import (
     node_transcript,
     option_by_choice,
     parse_options,
+    preflight_plan_layout,
     recommend_option,
     rejected_option_titles,
 )
@@ -134,8 +135,11 @@ def _draw_picked(
     messages: list | None = None,
     previous: ArchitectureBrief | dict | None = None,
     replace: bool = False,
+    diagram: dict | None = None,
 ) -> dict:
-    todos: list[Todo] = list(picked.get("todos") or [])
+    todos = preflight_plan_layout(
+        list(picked.get("todos") or []), diagram, replace=replace
+    )
     title = str(picked.get("title") or "selected design").strip() or "selected design"
     emit_phase("propose", f"Drawing {title}")
     emit_todos(todos)
@@ -194,6 +198,7 @@ async def propose_node(state: BoardState) -> dict:
                 messages=messages,
                 previous=previous,
                 replace=replacing,
+                diagram=state.get("diagram") or {},
             )
             if replacing:
                 result["replace_approved"] = True
@@ -231,6 +236,7 @@ async def propose_node(state: BoardState) -> dict:
                 messages=messages,
                 previous=previous,
                 replace=replacing,
+                diagram=state.get("diagram") or {},
             )
             if replacing:
                 result["replace_approved"] = True

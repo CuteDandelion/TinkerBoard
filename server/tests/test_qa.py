@@ -1,9 +1,11 @@
 import asyncio
 from pathlib import Path
 
-from app.diagram import add_item, connect, empty_model
+from app.diagram import add_item, connect, empty_model, ensure_trust_zones
 from app.graph import after_qa
+from app.nodes.common import constraint_ban
 from app.nodes.qa import qa_node
+from app.nodes.observe import validate_architecture_contract
 from app.nodes.replan import replan_node
 from app.state import MAX_CYCLES, BoardState, Todo
 
@@ -144,6 +146,142 @@ def _sound_architecture() -> dict:
     model, _ = connect(model, "ALB", "ECS Fargate")
     model, _ = connect(model, "ECS Fargate", "RDS")
     return model
+
+
+def test_architecture_contract_checks_planned_edges_and_trust_zones() -> None:
+    model = empty_model()
+    model, _ = add_item(model, "API", "server", "request handler", 0, 0)
+    model, _ = add_item(model, "Lambda", "server", "worker", 4, 0)
+    todos = [
+        _todo("Add API at 0,0", "done"),
+        {"id": "2", "title": "Add Lambda at 4,0", "status": "done"},
+        {"id": "3", "title": "Connect API to Lambda", "status": "done"},
+    ]
+
+    issues = validate_architecture_contract(
+        model,
+        todos,
+        brief={"zones": ["Public", "Application"]},
+    )
+
+    assert "planned connection API to Lambda is missing" in issues
+    assert "architecture needs at least 2 trust zones; board has 0" in issues
+
+
+def test_architecture_contract_checks_region_and_explicit_exclusions() -> None:
+    model = empty_model()
+    model, _ = add_item(model, "EKS", "server", "cluster", 0, 0)
+    model["views"][0]["textBoxes"].append(
+        {"id": "region", "tile": {"x": -2, "y": 2}, "content": "VPC eu-west-1"}
+    )
+
+    issues = validate_architecture_contract(
+        model,
+        [_todo("Add EKS at 0,0", "done")],
+        brief={"summary": "Run in eu-central-1", "zones": []},
+        banned=constraint_ban("Design it without Kubernetes or EKS"),
+    )
+
+    assert "region conflict: plan requires eu-central-1 but board shows eu-west-1" in issues
+    assert "excluded technology present: eks" in issues
+
+
+def test_architecture_contract_accepts_a_reconciled_plan() -> None:
+    model = _sound_architecture()
+    model = ensure_trust_zones(model, ["Public edge", "Application", "Data"])
+    model["views"][0]["textBoxes"].append(
+        {"id": "region", "tile": {"x": -2, "y": 2}, "content": "eu-central-1"}
+    )
+    todos = [
+        {"id": str(index), "title": f"Add {name} at {index * 6},0", "status": "done"}
+        for index, name in enumerate(["CloudFront", "ALB", "ECS Fargate", "RDS"])
+    ] + [
+        {"id": "5", "title": "Connect CloudFront to ALB", "status": "done"},
+        {"id": "6", "title": "Connect ALB to ECS Fargate", "status": "done"},
+        {"id": "7", "title": "Connect ECS Fargate to RDS", "status": "done"},
+    ]
+
+    assert validate_architecture_contract(
+        model,
+        todos,
+        brief={
+            "summary": "Regional service in eu-central-1",
+            "zones": ["Public edge", "Application", "Data"],
+        },
+    ) == []
+
+
+def test_qa_keeps_deterministic_contract_issues_when_model_says_ok(monkeypatch) -> None:
+    events: list[dict] = []
+
+    class FakeModel:
+        async def ainvoke(self, _messages: object) -> object:
+            return type("Response", (), {"content": '{"ok": true, "issues": []}'})()
+
+    model = empty_model()
+    model, _ = add_item(model, "API", "server", "request handler", 0, 0)
+    model["views"][0]["textBoxes"].append(
+        {"id": "region", "tile": {"x": -2, "y": 2}, "content": "eu-west-1"}
+    )
+    monkeypatch.setattr("app.nodes.qa.make_chat_model", lambda: FakeModel())
+    monkeypatch.setattr("app.nodes.qa.emit_phase", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.qa.emit", events.append)
+
+    result = asyncio.run(
+        qa_node(
+            _state(
+                diagram=model,
+                todos=[_todo("Add API at 0,0", "done")],
+                brief={"summary": "Run in eu-central-1", "zones": []},
+                plan_approved=True,
+            )
+        )
+    )
+
+    issue = "region conflict: plan requires eu-central-1 but board shows eu-west-1"
+    assert result["qa"] == {"ok": False, "issues": [issue]}
+    assert {
+        "event": "diagnostic",
+        "level": "warn",
+        "source": "qa",
+        "message": issue,
+    } in events
+
+
+def test_qa_prompt_uses_the_preflighted_plan_instead_of_earlier_coordinates(
+    monkeypatch,
+) -> None:
+    captured: dict[str, str] = {}
+
+    class FakeModel:
+        async def ainvoke(self, messages: object) -> object:
+            captured["system"] = messages[0]["content"]  # type: ignore[index]
+            return type("Response", (), {"content": '{"ok": true, "issues": []}'})()
+
+    model = empty_model()
+    model, _ = add_item(model, "Lambda", "server", "worker", 3, 0)
+    monkeypatch.setattr("app.nodes.qa.make_chat_model", lambda: FakeModel())
+    monkeypatch.setattr("app.nodes.qa.emit_phase", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.qa.emit", lambda *_a, **_k: None)
+
+    result = asyncio.run(
+        qa_node(
+            _state(
+                messages=[
+                    {"role": "user", "content": "Add Lambda at 2,0."},
+                    {"role": "user", "content": "Use option 1: Confirm"},
+                ],
+                diagram=model,
+                todos=[_todo("Add Lambda at 3,0", "done")],
+                plan_approved=True,
+            )
+        )
+    )
+
+    assert result["qa"] == {"ok": True, "issues": []}
+    assert "Approved plan is canonical" in captured["system"]
+    assert "Add Lambda at 3,0" in captured["system"]
+    assert "Do not flag earlier coordinate wording" in captured["system"]
 
 
 def test_qa_drops_optional_extras_when_heuristic_is_clean(monkeypatch) -> None:

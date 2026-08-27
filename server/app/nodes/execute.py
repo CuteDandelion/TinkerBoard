@@ -32,10 +32,12 @@ from app.nodes.common import (
     infer_scale,
     infer_scale_from_thread,
     is_placing_two_adds,
+    lookup_calls_from_messages,
     lookup_query_from_tool,
     node_transcript,
     last_user_text,
     open_todos,
+    parse_add_todo,
     plan_replaces_board,
     replace_pending_in_thread,
     rewrite_generic_item_descriptions,
@@ -44,12 +46,7 @@ from app.nodes.common import (
     upsert_lookup_todo,
     user_asked_replace,
 )
-from app.nodes.observe import (
-    add_todo_name,
-    connect_todo_names,
-    move_todo_target,
-    progress_todos,
-)
+from app.nodes.observe import connect_todo_names, move_todo_target, progress_todos
 from app.state import (
     INNER_RECURSION_LIMIT,
     MAX_LOOKUPS_PER_TURN,
@@ -100,9 +97,6 @@ MUTATING_TOOLS = frozenset(
     }
 )
 MAX_SEARCHES_PER_TURN = 1
-_AT_COORDS = re.compile(
-    r"(?i)\s+at\s+([-+]?\d+(?:\.\d+)?)\s*,\s*([-+]?\d+(?:\.\d+)?)\s*$"
-)
 _ARTICLE = re.compile(r"(?i)^(an?|the)\s+")
 
 _inner = None
@@ -284,6 +278,12 @@ async def execute_model(state: BoardState) -> dict:
         + "\n".join(f"- {title}" for title in pending or ["(none)"])
         + f"\nBoard: {compact}\nUser request: {user}"
     )
+    if state.get("plan_approved"):
+        system += (
+            "\nThe approved Pending todos are canonical. Their preflighted names, "
+            "actions, and coordinates are the source of truth; earlier user request "
+            "wording is context only and must not override their coordinates."
+        )
     chosen = _chosen_option(state)
     if chosen is not None:
         zones = [str(zone).strip() for zone in (chosen.get("zones") or []) if str(zone).strip()]
@@ -380,9 +380,12 @@ def tally(state: BoardState, config: RunnableConfig) -> dict[str, Any]:
             break
     board = _board_from_config(config)
     diagram = board.model if board is not None else (state.get("diagram") or {})
+    todos = list(state.get("todos") or [])
+    for tool, query in lookup_calls_from_messages(state.get("messages") or []):
+        todos = upsert_lookup_todo(todos, tool=tool, query=query, status="done")
     update: dict[str, Any] = {
         "tool_calls_this_wave": int(state.get("tool_calls_this_wave") or 0) + count,
-        "todos": progress_todos(list(state.get("todos") or []), diagram),
+        "todos": progress_todos(todos, diagram),
     }
     if board is not None:
         update["diagram"] = board.model
@@ -493,6 +496,62 @@ def _publish_board(model: dict[str, Any], board: BoardSession | None) -> None:
     emit({"event": "diagram", "diagram": diagram_ops.client_diagram(model)})
 
 
+def _added_view_entries(
+    before: list[Any], after: list[Any]
+) -> list[dict[str, Any]]:
+    remaining = [
+        json.dumps(entry, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        for entry in before
+        if isinstance(entry, dict)
+    ]
+    added: list[dict[str, Any]] = []
+    for entry in after:
+        if not isinstance(entry, dict):
+            continue
+        signature = json.dumps(
+            entry, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        if signature in remaining:
+            remaining.remove(signature)
+        else:
+            added.append(entry)
+    return added
+
+
+def _event_label(value: Any) -> str:
+    return " ".join(str(value or "").split())[:80]
+
+
+def _emit_zone_deltas(
+    before_model: dict[str, Any], after_model: dict[str, Any]
+) -> None:
+    before_view = (before_model.get("views") or [{}])[0]
+    after_view = (after_model.get("views") or [{}])[0]
+    rectangles = _added_view_entries(
+        list(before_view.get("rectangles") or []),
+        list(after_view.get("rectangles") or []),
+    )
+    labels = [
+        _event_label(box.get("content"))
+        for box in _added_view_entries(
+            list(before_view.get("textBoxes") or []),
+            list(after_view.get("textBoxes") or []),
+        )
+    ]
+    for index, _rectangle in enumerate(rectangles):
+        label = labels[index] if index < len(labels) else ""
+        summary = f"added rectangle {label}" if label else "added rectangle"
+        emit({"event": "tool", "name": "add_rectangle", "summary": summary})
+    for label in labels[len(rectangles) :]:
+        emit(
+            {
+                "event": "tool",
+                "name": "add_text",
+                "summary": f"added text {label}" if label else "added text",
+            }
+        )
+
+
 def _item_tile(model: dict[str, Any], item_id: str) -> tuple[float, float] | None:
     view = (model.get("views") or [{}])[0]
     for view_item in view.get("items") or []:
@@ -547,19 +606,16 @@ def apply_plan_todos(
     slot = 0
     for todo in todos or []:
         title = (todo.get("title") or "").strip()
-        added = add_todo_name(title)
-        if added:
-            coords = _AT_COORDS.search(title) or _AT_COORDS.search(added)
-            name = _AT_COORDS.sub("", added).strip() or added.strip()
+        add_target = parse_add_todo(title)
+        if add_target:
+            name, x, y = add_target
             if not name or _named_item(next_model, name):
                 continue
-            if coords:
-                x, y = float(coords.group(1)), float(coords.group(2))
-            else:
+            if x is None or y is None:
                 x, y = -8 + slot * 4, 4 if slot % 2 == 0 else -4
                 slot += 1
             try:
-                next_model, _ = diagram_ops.add_item(
+                next_model, summary = diagram_ops.add_item(
                     next_model,
                     name,
                     _icon_for_name(name),
@@ -569,6 +625,7 @@ def apply_plan_todos(
                 )
             except (ValueError, TypeError, KeyError, IndexError):
                 continue
+            emit({"event": "tool", "name": "add_item", "summary": summary})
             _publish_board(next_model, board)
             continue
         target = move_todo_target(title)
@@ -585,9 +642,10 @@ def apply_plan_todos(
             if not actual:
                 continue
             try:
-                next_model, _ = diagram_ops.move_item(next_model, actual, x, y)
+                next_model, summary = diagram_ops.move_item(next_model, actual, x, y)
             except (ValueError, TypeError, KeyError, IndexError):
                 continue
+            emit({"event": "tool", "name": "move_item", "summary": summary})
             _publish_board(next_model, board)
             continue
         pair = connect_todo_names(title)
@@ -601,23 +659,47 @@ def apply_plan_todos(
         if not left_id or not right_id or _already_connected(next_model, left_id, right_id):
             continue
         try:
-            next_model, _ = diagram_ops.connect(
+            next_model, summary = diagram_ops.connect(
                 next_model, str(left.get("name") or ""), str(right.get("name") or "")
             )
         except (ValueError, TypeError, KeyError, IndexError):
             continue
+        emit({"event": "tool", "name": "connect", "summary": summary})
         _publish_board(next_model, board)
+    prior_descriptions = {
+        str(item.get("id") or ""): str(item.get("description") or "")
+        for item in (next_model.get("items") or [])
+        if isinstance(item, dict) and item.get("id")
+    }
     next_model, rewritten = rewrite_generic_item_descriptions(next_model, scale)
     if rewritten:
+        for item in next_model.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            item_id = str(item.get("id") or "")
+            if not item_id or prior_descriptions.get(item_id) == str(
+                item.get("description") or ""
+            ):
+                continue
+            name = str(item.get("name") or "item")
+            emit(
+                {
+                    "event": "tool",
+                    "name": "update_item",
+                    "summary": f"updated {name} description",
+                }
+            )
         _publish_board(next_model, board)
     items = [item for item in (next_model.get("items") or []) if isinstance(item, dict)]
     parsed = coerce_brief(brief) if brief else None
     zones = list((parsed or {}).get("zones") or [])
     if items and (zones or len(items) >= 4):
+        before_zones = next_model
         try:
             next_model = diagram_ops.ensure_trust_zones(next_model, zones)
         except Exception:
             return next_model
+        _emit_zone_deltas(before_zones, next_model)
         _publish_board(next_model, board)
     return next_model
 
@@ -653,6 +735,7 @@ def _with_trust_zones(
         next_model = diagram_ops.ensure_trust_zones(diagram or {}, zones)
     except Exception:
         return diagram or {}
+    _emit_zone_deltas(diagram or {}, next_model)
     board = _board_from_config(config)
     if board is not None:
         with board.lock:
@@ -785,6 +868,7 @@ async def execute_node(state: BoardState, config: RunnableConfig) -> dict:
         "tool_calls_this_wave": 0,
         "choice": state.get("choice"),
         "options": list(state.get("options") or []),
+        "plan_approved": bool(state.get("plan_approved")),
         "replace_approved": bool(state.get("replace_approved") or should_wipe),
         "brief": next_brief or state.get("brief"),
     }

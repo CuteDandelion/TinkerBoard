@@ -32,6 +32,7 @@ from app.nodes.common import (
     is_plan_gate,
     is_reject_or_another,
     is_replace_gate,
+    is_replace_plan_gate,
     is_surgical_request,
     is_wipe_gate,
     last_user_text,
@@ -46,6 +47,7 @@ from app.nodes.common import (
     parse_todos,
     plan_approval_options,
     plan_todos_from_options,
+    preflight_plan_layout,
     replace_approval_options,
     sanitize_declutter_todos,
     sanitize_todos,
@@ -92,8 +94,11 @@ def _empty_plan() -> dict:
     }
 
 
-def _mutating_plan(todos: list[Todo]) -> dict:
-    gate = plan_approval_options(todos)
+def _mutating_plan(
+    todos: list[Todo], diagram: dict, *, replace: bool = False
+) -> dict:
+    todos = preflight_plan_layout(todos, diagram, replace=replace)
+    gate = plan_approval_options(todos, replace=replace)
     emit_phase("plan", execute_phase_summary(todos))
     emit_choices(gate)
     emit_todos(todos)
@@ -114,6 +119,9 @@ async def plan_node(state: BoardState) -> dict:
     intent = str(state.get("intent") or "").strip().lower()
     incoming = list(state.get("options") or [])
     diagram = state.get("diagram") or {}
+    replacement_plan = bool(
+        state.get("replace_approved") or is_replace_plan_gate(incoming)
+    )
     agreed = bool(
         state.get("plan_approved")
         or state.get("choice") == 1
@@ -168,7 +176,7 @@ async def plan_node(state: BoardState) -> dict:
             diagram=diagram,
         )
         if todos:
-            return _mutating_plan(todos)
+            return _mutating_plan(todos, diagram, replace=replacement_plan)
         incoming = []
     if intent == "chitchat" or (
         intent not in INTENTS and is_non_board_request(user, messages)
@@ -306,7 +314,7 @@ async def plan_node(state: BoardState) -> dict:
         if not todos:
             todos = fallback_declutter_todos(diagram)
         if todos:
-            return _mutating_plan(todos)
+            return _mutating_plan(todos, diagram, replace=replacement_plan)
         emit_todos([])
         return _empty_plan()
     if intent == "surgical" or is_surgical_request(user):
@@ -336,7 +344,7 @@ async def plan_node(state: BoardState) -> dict:
                 raise
             todos = fallback_todos(user)
         if todos:
-            return _mutating_plan(todos)
+            return _mutating_plan(todos, diagram, replace=replacement_plan)
         emit_todos([])
         return _empty_plan()
     empty = not diagram.get("items")
@@ -381,6 +389,6 @@ async def plan_node(state: BoardState) -> dict:
         else:
             todos = fallback_todos(user)
     if todos:
-        return _mutating_plan(todos)
+        return _mutating_plan(todos, diagram, replace=replacement_plan)
     emit_todos([])
     return _empty_plan()

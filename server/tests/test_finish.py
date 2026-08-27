@@ -1,7 +1,7 @@
 import asyncio
 import re
 
-from app.diagram import add_item, empty_model
+from app.diagram import add_item, connect, empty_model
 from app.nodes.common import replace_approval_options
 from app.nodes.finish import (
     FINISH_PROMPT,
@@ -107,6 +107,99 @@ def test_finish_emits_each_delta(monkeypatch) -> None:
     result = asyncio.run(finish_node(_state("Design an AWS architecture.", diagram=model)))
     assert "".join(tokens) == "CloudFront caches photos."
     assert result["messages"][0].content == "CloudFront caches photos."
+
+
+def test_finish_blocks_success_when_architecture_contract_fails(monkeypatch) -> None:
+    events: list[dict] = []
+    model_calls = 0
+
+    def unexpected_model():
+        nonlocal model_calls
+        model_calls += 1
+        raise AssertionError("terminal validation must run before the reply model")
+
+    model, _ = add_item(empty_model(), "API", "server", "request handler", 0, 0)
+    model["views"][0]["textBoxes"].append(
+        {"id": "region", "tile": {"x": -2, "y": 2}, "content": "eu-west-1"}
+    )
+    monkeypatch.setattr("app.nodes.finish.emit", events.append)
+    monkeypatch.setattr("app.nodes.finish.emit_phase", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.finish.emit_todos", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.finish.make_chat_model", unexpected_model)
+
+    result = asyncio.run(
+        finish_node(
+            _state(
+                "Run the approved plan.",
+                diagram=model,
+                todos=[{"id": "1", "title": "Add API at 0,0", "status": "done"}],
+                brief={
+                    "title": "EU service",
+                    "summary": "API in eu-central-1",
+                    "placement": "aws",
+                    "scale": "",
+                    "tradeoffs": ["Regional deployment"],
+                    "zones": [],
+                },
+                intent="architecture",
+                plan_approved=True,
+            )
+        )
+    )
+
+    assert model_calls == 0
+    assert result["messages"][0].content == ""
+    assert {
+        "event": "error",
+        "message": (
+            "Architecture validation failed: region conflict: plan requires "
+            "eu-central-1 but board shows eu-west-1"
+        ),
+    } in events
+
+
+def test_finish_prompt_uses_the_preflighted_plan_as_coordinate_truth(monkeypatch) -> None:
+    captured: dict[str, str] = {}
+
+    class FakeModel:
+        async def astream(self, messages):
+            captured["system"] = messages[0]["content"]
+            yield _chunk("API and Lambda are connected.")
+
+    model, _ = add_item(empty_model(), "API", "server", "request handler", 0, 0)
+    model, _ = add_item(model, "Lambda", "server", "worker", 3, 0)
+    model, _ = connect(model, "API", "Lambda")
+    monkeypatch.setattr("app.nodes.finish.emit", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.finish.emit_phase", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.finish.emit_todos", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.finish.make_chat_model", lambda: FakeModel())
+
+    result = asyncio.run(
+        finish_node(
+            _state(
+                "Use option 1: Confirm",
+                diagram=model,
+                todos=[
+                    {"id": "1", "title": "Add API at 0,0", "status": "done"},
+                    {"id": "2", "title": "Add Lambda at 3,0", "status": "done"},
+                    {"id": "3", "title": "Connect API to Lambda", "status": "done"},
+                ],
+                plan_approved=True,
+                intent="surgical",
+            )
+        )
+    )
+
+    assert result["messages"][0].content == "API and Lambda are connected."
+    assert "Approved plan is canonical" in captured["system"]
+    assert "Add Lambda at 3,0" in captured["system"]
+    assert "earlier coordinate wording" in captured["system"]
+
+
+def test_finish_prompt_treats_board_edits_as_already_complete() -> None:
+    lowered = FINISH_PROMPT.lower()
+    assert "board edits and validation are already complete" in lowered
+    assert "only summarize" in lowered
 
 
 def test_finish_empty_design_astreams(monkeypatch) -> None:

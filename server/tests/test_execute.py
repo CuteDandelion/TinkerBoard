@@ -544,6 +544,71 @@ def test_apply_plan_todos_adds_and_connects() -> None:
     assert by_name["Web App"]["icon"] == "desktop"
 
 
+def test_apply_plan_todos_logs_every_fallback_mutation_with_actual_results(
+    monkeypatch,
+) -> None:
+    events: list[dict] = []
+    todos = [
+        {"id": "1", "title": "Add API at 0,0", "status": "pending"},
+        {"id": "2", "title": "Add Lambda at 2,0", "status": "pending"},
+        {"id": "3", "title": "Connect API to Lambda", "status": "pending"},
+    ]
+    monkeypatch.setattr("app.nodes.execute.emit", events.append)
+
+    model = apply_plan_todos(empty_model(), todos)
+
+    assert len(model["views"][0]["connectors"]) == 1
+    tool_events = [event for event in events if event.get("event") == "tool"]
+    assert tool_events == [
+        {"event": "tool", "name": "add_item", "summary": "added API · 0,0"},
+        {"event": "tool", "name": "add_item", "summary": "added Lambda · 3,0"},
+        {
+            "event": "tool",
+            "name": "connect",
+            "summary": "connected API to Lambda",
+        },
+    ]
+
+
+def test_apply_plan_todos_logs_description_and_trust_zone_reconciliation(
+    monkeypatch,
+) -> None:
+    events: list[dict] = []
+    model = empty_model()
+    for index, name in enumerate(["Edge", "API", "Worker", "Database"]):
+        model, _ = add_item(model, name, "server", "server", index * 4, 0)
+    monkeypatch.setattr("app.nodes.execute.emit", events.append)
+
+    result = apply_plan_todos(
+        model,
+        [],
+        brief={
+            "title": "EU service",
+            "summary": "A regional service",
+            "placement": "aws",
+            "scale": "10k users",
+            "tradeoffs": ["Managed services"],
+            "zones": ["Public edge", "Application", "Data"],
+        },
+    )
+
+    tool_events = [event for event in events if event.get("event") == "tool"]
+    updates = [event for event in tool_events if event.get("name") == "update_item"]
+    rectangles = [event for event in tool_events if event.get("name") == "add_rectangle"]
+    assert {event["summary"] for event in updates} == {
+        "updated Edge description",
+        "updated API description",
+        "updated Worker description",
+        "updated Database description",
+    }
+    assert len(rectangles) == len(result["views"][0]["rectangles"])
+    assert {event["summary"] for event in rectangles} == {
+        "added rectangle Public edge",
+        "added rectangle Application",
+        "added rectangle Data",
+    }
+
+
 def test_apply_plan_todos_emits_increasing_diagrams(monkeypatch) -> None:
     emitted: list[tuple[int, int]] = []
 
@@ -793,6 +858,43 @@ def test_tally_ignores_lookup_tools() -> None:
     assert update["tool_calls_this_wave"] == 0
 
 
+def test_tally_closes_lookup_todos_after_the_lookup_tool_returns() -> None:
+    session = BoardSession(model=empty_model())
+    state: BoardState = {
+        "messages": [
+            AIMessage(
+                content=" ",
+                tool_calls=[
+                    {"name": "search_icons", "id": "s1", "args": {"query": "lambda"}}
+                ],
+            ),
+            ToolMessage(
+                content="found aws-lambda",
+                tool_call_id="s1",
+                name="search_icons",
+            ),
+        ],
+        "diagram": session.model,
+        "todos": [
+            {
+                "id": "1",
+                "title": "Search icons for lambda",
+                "status": "in_progress",
+            }
+        ],
+        "observation": "",
+        "qa": {"ok": True, "issues": []},
+        "cycle": 0,
+        "tool_calls_this_wave": 0,
+    }
+
+    update = tally(state, {"configurable": {"board": session}})
+
+    assert update["todos"] == [
+        {"id": "1", "title": "Search icons for lambda", "status": "done"}
+    ]
+
+
 def test_execute_prompt_requires_zones_after_approval() -> None:
     lowered = EXECUTE_PROMPT.lower()
     assert "add_rectangle" in EXECUTE_PROMPT
@@ -807,6 +909,95 @@ def test_execute_prompt_requires_zones_after_approval() -> None:
     assert "autoscale" in lowered
     assert "exact todo order" in lowered
     assert "distinct colors" in lowered
+
+
+def test_execute_model_marks_preflighted_approved_todos_as_canonical(
+    monkeypatch,
+) -> None:
+    captured: dict[str, str] = {}
+
+    class FakeModel:
+        async def ainvoke(self, messages):
+            captured["system"] = messages[0]["content"]
+            return AIMessage(content="No tools needed.")
+
+    monkeypatch.setattr("app.nodes.execute._bound_model", lambda: FakeModel())
+    result = asyncio.run(
+        execute_model(
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "Add Lambda at 2,0, then run the confirmed plan.",
+                    }
+                ],
+                "diagram": empty_model(),
+                "todos": [
+                    {
+                        "id": "1",
+                        "title": "Add Lambda at 3,0",
+                        "status": "in_progress",
+                    }
+                ],
+                "observation": "",
+                "qa": {"ok": True, "issues": []},
+                "cycle": 0,
+                "tool_calls_this_wave": 0,
+                "plan_approved": True,
+            }
+        )
+    )
+
+    assert result == {}
+    assert "Add Lambda at 3,0" in captured["system"]
+    assert "approved pending todos are canonical" in captured["system"].lower()
+    assert "must not override their coordinates" in captured["system"].lower()
+
+
+def test_execute_node_propagates_the_approved_plan_to_the_model(monkeypatch) -> None:
+    captured: dict[str, str] = {}
+
+    class FakeModel:
+        async def ainvoke(self, messages):
+            captured["system"] = messages[0]["content"]
+            return AIMessage(content="No tools needed.")
+
+    monkeypatch.setattr("app.nodes.execute._bound_model", lambda: FakeModel())
+    monkeypatch.setattr("app.nodes.execute.emit", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.execute.emit_phase", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.execute.emit_todos", lambda *_a, **_k: None)
+    result = asyncio.run(
+        execute_node(
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "Add Lambda at 2,0, then run the confirmed plan.",
+                    }
+                ],
+                "diagram": empty_model(),
+                "todos": [
+                    {
+                        "id": "1",
+                        "title": "Add Lambda at 3,0",
+                        "status": "pending",
+                    }
+                ],
+                "observation": "",
+                "qa": {"ok": True, "issues": []},
+                "cycle": 0,
+                "tool_calls_this_wave": 0,
+                "choice": 1,
+                "options": [{"key": 1, "zones": ["Public", "Data"]}],
+                "plan_approved": True,
+            },
+            {},
+        )
+    )
+
+    assert result["todos"][0]["status"] == "done"
+    assert "Add Lambda at 3,0" in captured["system"]
+    assert "approved pending todos are canonical" in captured["system"].lower()
 
 
 def test_filter_tool_calls_keeps_bounded_mutating_calls_and_lookups() -> None:
@@ -973,6 +1164,41 @@ def test_with_trust_zones_after_choice() -> None:
     labels = [box["content"] for box in next_model["views"][0]["textBoxes"]]
     assert "Public edge" in labels
     assert "Data" in labels
+
+
+def test_with_trust_zones_logs_each_fallback_zone_mutation(monkeypatch) -> None:
+    events: list[dict] = []
+    model, _ = add_item(empty_model(), "API", "server", "", 0, 0)
+    model, _ = add_item(model, "Database", "storage", "", 6, -4)
+    state: BoardState = {
+        "messages": [],
+        "diagram": model,
+        "todos": [],
+        "observation": "",
+        "qa": {"ok": True, "issues": []},
+        "cycle": 0,
+        "tool_calls_this_wave": 0,
+        "choice": 1,
+        "options": [{"key": 1, "zones": ["Public edge", "Data"]}],
+    }
+    monkeypatch.setattr("app.nodes.execute.emit", events.append)
+
+    next_model = _with_trust_zones(state, model)
+
+    tool_events = [event for event in events if event.get("event") == "tool"]
+    assert tool_events == [
+        {
+            "event": "tool",
+            "name": "add_rectangle",
+            "summary": "added rectangle Public edge",
+        },
+        {
+            "event": "tool",
+            "name": "add_rectangle",
+            "summary": "added rectangle Data",
+        },
+    ]
+    assert len(next_model["views"][0]["rectangles"]) == 2
 
 
 def test_execute_model_includes_zones_in_prompt(monkeypatch) -> None:

@@ -22,6 +22,7 @@ from app.llm import (
 from app.nodes.common import (
     brief_scale,
     coerce_brief,
+    constraint_ban_from_messages,
     emit,
     emit_phase,
     emit_todos,
@@ -34,13 +35,15 @@ from app.nodes.common import (
     message_text,
     thought_payload,
 )
-from app.nodes.observe import observe_todos
+from app.nodes.observe import observe_todos, validate_architecture_contract
 from app.state import MAX_CYCLES, MAX_TOOL_CALLS_PER_WAVE, BoardState, Todo
 
 _log = logging.getLogger("tinkerboard.graph")
 
 FINISH_PROMPT = """\
 You are TinkerBoard. Reply in one or two short sentences. Always write a spoken reply.
+Board edits and validation are already complete when this prompt runs. Do not call,
+request, or discuss tools. Only summarize the supplied Board and internal notes.
 Never mention icon ids, tool names, JSON, or todos.
 Never mention a drawing limit, tool-call cap, or "12 steps". Never say Done.
 
@@ -451,6 +454,33 @@ async def finish_node(state: BoardState) -> dict:
     emit_phase("finish", "Writing a reply")
     issues = (finished.get("qa") or {}).get("issues") or []
     failed = [todo for todo in closed if todo.get("status") == "failed"]
+    contract_issues = (
+        validate_architecture_contract(
+            finished.get("diagram") or {},
+            closed,
+            brief=finished.get("brief"),
+            banned=constraint_ban_from_messages(messages),
+        )
+        if finished.get("plan_approved")
+        else []
+    )
+    if contract_issues:
+        for issue in contract_issues:
+            emit(
+                {
+                    "event": "diagnostic",
+                    "level": "error",
+                    "source": "validation",
+                    "message": issue,
+                }
+            )
+        emit(
+            {
+                "event": "error",
+                "message": "Architecture validation failed: " + "; ".join(contract_issues[:3]),
+            }
+        )
+        return {"messages": [AIMessage(content="")], "todos": closed}
     if int(finished.get("cycle") or 0) >= MAX_CYCLES and (
         failed or issues
     ):
@@ -465,6 +495,19 @@ async def finish_node(state: BoardState) -> dict:
     names = _item_names(finished)
     wave = int(finished.get("tool_calls_this_wave") or 0)
     note = ""
+    if finished.get("plan_approved"):
+        canonical = [
+            str(todo.get("title") or "").strip()
+            for todo in closed
+            if str(todo.get("title") or "").strip()
+        ]
+        if canonical:
+            note += (
+                " Approved plan is canonical: "
+                + "; ".join(canonical[:12])
+                + ". The board and this plan are coordinate truth; earlier coordinate "
+                "wording must not override them."
+            )
     if wave >= MAX_TOOL_CALLS_PER_WAVE and (leftover or not names):
         note += f" Tool-call cap ({MAX_TOOL_CALLS_PER_WAVE}) was hit."
     if leftover:

@@ -9,6 +9,7 @@ from typing import Any
 
 from langchain.messages import AIMessage
 
+from app import diagram as diagram_ops
 from app.state import MAX_TODOS, ArchitectureBrief, ChoiceOption, Todo
 
 _log = logging.getLogger("tinkerboard.graph")
@@ -524,7 +525,9 @@ _DESIGN = re.compile(
     r")\b"
 )
 _ADD_TITLE = re.compile(
-    r"(?i)^add\s+(?:an?\s+|the\s+)?(.+?)(?:\s+at\s+[-+]?\d+(?:\.\d+)?\s*,\s*[-+]?\d+(?:\.\d+)?)?$"
+    r"(?i)^add\s+(?:an?\s+|the\s+)?(.+?)"
+    r"(?:\s+at\s+([-+]?\d+(?:\.\d+)?)\s*,\s*([-+]?\d+(?:\.\d+)?))?"
+    r"\s*[.!?]*$"
 )
 _CONNECT_TITLE = re.compile(r"(?i)^connect\s+.+?\s+to\s+.+$")
 _IN_FRONT = re.compile(r"(?i)\bin front of\b|\bbefore\b|\bahead of\b")
@@ -2305,13 +2308,24 @@ def _name_known(needle: str, board: set[str], pending: set[str]) -> bool:
 
 _CONNECT_PAIR = re.compile(r"(?i)^connect\s+(.+?)\s+to\s+(.+)$")
 _MOVE_ANY = re.compile(r"(?i)^move\s+(?:an?\s+|the\s+)?(.+?)\s+to\s+")
-
-
 def connect_title_names(title: str) -> tuple[str, str] | None:
     match = _CONNECT_PAIR.match((title or "").strip())
     if not match:
         return None
     return match.group(1).strip(), match.group(2).strip()
+
+
+def parse_add_todo(title: str) -> tuple[str, float | None, float | None] | None:
+    """Parse an Add todo, including optional coordinates and terminal punctuation."""
+    match = _ADD_TITLE.match((title or "").strip())
+    if not match:
+        return None
+    name = match.group(1).strip()
+    if not name:
+        return None
+    if match.group(2) is None or match.group(3) is None:
+        return name, None, None
+    return name, float(match.group(2)), float(match.group(3))
 
 
 def is_impossible_board_todo(
@@ -2332,6 +2346,87 @@ def is_impossible_board_todo(
     if move:
         return not _name_known(move.group(1), board, pending)
     return False
+
+
+def _planned_item_tile(
+    diagram: dict[str, Any], name: str
+) -> tuple[float, float] | None:
+    item_id = next(
+        (
+            str(item.get("id") or "")
+            for item in diagram.get("items") or []
+            if str(item.get("name") or "").strip().lower() == name.strip().lower()
+        ),
+        "",
+    )
+    if not item_id:
+        return None
+    view = (diagram.get("views") or [{}])[0]
+    for view_item in view.get("items") or []:
+        if str(view_item.get("id") or "") != item_id:
+            continue
+        tile = view_item.get("tile") or {}
+        try:
+            return float(tile.get("x")), float(tile.get("y"))
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def preflight_plan_layout(
+    todos: list[Todo] | None,
+    diagram: dict[str, Any] | None,
+    *,
+    replace: bool = False,
+) -> list[Todo]:
+    """Resolve Add coordinates with the same spacing rules used by execution."""
+    if replace:
+        planned = diagram_ops.empty_model()
+    else:
+        try:
+            planned = diagram_ops.coerce_diagram(diagram)
+        except (ValueError, TypeError, KeyError, IndexError):
+            if (diagram or {}).get("items"):
+                return [dict(todo) for todo in todos or []]
+            planned = diagram_ops.empty_model()
+    out: list[Todo] = []
+    slot = 0
+    known = {
+        str(item.get("name") or "").strip().lower()
+        for item in planned.get("items") or []
+        if str(item.get("name") or "").strip()
+    }
+    for todo in todos or []:
+        next_todo: Todo = dict(todo)
+        parsed = parse_add_todo(str(todo.get("title") or ""))
+        if parsed is None:
+            out.append(next_todo)
+            continue
+        name, x, y = parsed
+        if not name or name.lower() in known:
+            out.append(next_todo)
+            continue
+        if x is None or y is None:
+            x, y = -8 + slot * 4, 4 if slot % 2 == 0 else -4
+            slot += 1
+        try:
+            planned, _ = diagram_ops.add_item(
+                planned,
+                name,
+                "server",
+                "Layout preflight only.",
+                x,
+                y,
+            )
+        except (ValueError, TypeError, KeyError, IndexError):
+            out.append(next_todo)
+            continue
+        tile = _planned_item_tile(planned, name)
+        if tile is not None:
+            next_todo["title"] = f"Add {name} at {tile[0]:g},{tile[1]:g}"
+        known.add(name.lower())
+        out.append(next_todo)
+    return out
 
 
 def sanitize_todos(
