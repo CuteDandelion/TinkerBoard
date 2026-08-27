@@ -79,12 +79,12 @@ const MAX_DEBUG_LOG_ENTRIES = 200
 function sanitizeDebugLogText(value: string): string {
   return value
     .replace(
-      /\b(?:[A-Z0-9_-]*(?:API[_-]?KEY|ACCESS[_-]?TOKEN|AUTH[_-]?TOKEN|CLIENT[_-]?SECRET|SECRET|PASSWORD)|TOKEN)\b\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
+      /["']?\b[A-Z0-9_-]*(?:API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|TOKEN|SECRET|PASSWORD)[A-Z0-9_-]*\b["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
       '[redacted]',
     )
     .replace(
-      /\b(authorization)\s*[:=]\s*(?:bearer\s+)?[^\s,;]+/gi,
-      '$1=[redacted]',
+      /["']?\bauthorization\b["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|(?:bearer\s+)?[^\s,;]+)/gi,
+      '[redacted]',
     )
     .replace(/\bbearer\s+[A-Za-z0-9._~+/-]{8,}/gi, 'Bearer [redacted]')
     .replace(

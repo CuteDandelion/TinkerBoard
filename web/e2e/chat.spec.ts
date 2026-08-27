@@ -1324,7 +1324,7 @@ test('inspector is hidden until opened and shows context thought and trace', asy
           data: {
             phase: 'finish',
             summary:
-              'Writing a reply OPENAI_API_KEY="openai secret" ANTHROPIC_API_KEY=anthropic-secret api_key=generic-secret access_token=access-secret Bearer abcdefghijklmnop',
+              'Writing a reply OPENAI_API_KEY="openai secret" ANTHROPIC_API_KEY=anthropic-secret api_key=generic-secret access_token=access-secret "OPENAI_API_KEY": "json secret" AWS_SECRET_ACCESS_KEY=aws-secret REFRESH_TOKEN=refresh-secret SESSION_TOKEN=session-secret PRIVATE_KEY=private-secret Bearer abcdefghijklmnop',
           },
         },
         { event: 'thought', data: { text: 'Considering the board.' } },
@@ -1434,7 +1434,7 @@ test('inspector is hidden until opened and shows context thought and trace', asy
   await expect(page.locator('[data-inspector]')).not.toContainText(/\d+ B \(/)
   await expect(page.locator('[data-inspector]')).not.toContainText(/OPENCODE_KEY/)
   await expect(page.locator('[data-inspector]')).not.toContainText(
-    /OPENAI_API_KEY|ANTHROPIC_API_KEY|generic-secret|access-secret|abcdefghijklmnop/,
+    /OPENAI_API_KEY|ANTHROPIC_API_KEY|generic-secret|access-secret|json secret|AWS_SECRET_ACCESS_KEY|aws-secret|REFRESH_TOKEN|refresh-secret|SESSION_TOKEN|session-secret|PRIVATE_KEY|private-secret|abcdefghijklmnop/,
   )
   await expect(page.locator('.chat')).toBeVisible()
   await expect(page.locator('.canvas')).toBeVisible()
