@@ -35,6 +35,7 @@ import {
   upsertTrace,
   waitSummaryForChoices,
   withChoiceTranscript,
+  type DebugLogEntry,
   type DebugSnapshot,
   type TraceSpan,
 } from './lib/sse'
@@ -73,6 +74,29 @@ function thoughtsNewestFirst(stored: string[] | undefined): string[] {
 
 const REACH_ERROR = "Couldn't reach the agent."
 const DIAGRAM_LOAD_MS = 80
+const MAX_DEBUG_LOG_ENTRIES = 200
+
+function sanitizeDebugLogText(value: string): string {
+  return value
+    .replace(
+      /\b(OPENCODE(?:_API)?_KEY)\s*[:=]\s*[^\s,;]+/gi,
+      '[redacted]',
+    )
+    .replace(
+      /\b(authorization)\s*[:=]\s*(?:bearer\s+)?[^\s,;]+/gi,
+      '$1=[redacted]',
+    )
+    .replace(/\bbearer\s+[A-Za-z0-9._~+/-]{8,}/gi, 'Bearer [redacted]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[redacted]')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, 180)
+}
+
+function formatDebugCount(value: number): string {
+  return value.toLocaleString('en-US')
+}
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
@@ -166,6 +190,10 @@ export default function App() {
   const [debug, setDebug] = useState<DebugSnapshot>(() => emptyDebugSnapshot())
   const debugRef = useRef<DebugSnapshot>(debug)
   debugRef.current = debug
+  const [debugLogs, setDebugLogs] = useState<DebugLogEntry[]>([])
+  const debugLogsRef = useRef<DebugLogEntry[]>([])
+  const debugLogStartedAtRef = useRef(0)
+  const debugLogNextIdRef = useRef(1)
   const [liveThought, setLiveThought] = useState('')
   const [priorThoughts, setPriorThoughts] = useState<string[]>(() =>
     thoughtsNewestFirst(activeProject(loadStore()).thoughts),
@@ -178,6 +206,36 @@ export default function App() {
   const active = activeProject(store)
   const editorMode =
     running && !live?.awaitingChoice ? 'EXPLORABLE_READONLY' : 'EDITABLE'
+
+  function pushDebugLog(
+    level: DebugLogEntry['level'],
+    source: DebugLogEntry['source'],
+    rawMessage: string,
+  ) {
+    const message = sanitizeDebugLogText(rawMessage)
+    if (!message) {
+      return
+    }
+    const entry: DebugLogEntry = {
+      id: debugLogNextIdRef.current,
+      elapsedMs: Math.max(0, Math.round(performance.now() - debugLogStartedAtRef.current)),
+      level,
+      source,
+      message,
+    }
+    debugLogNextIdRef.current += 1
+    const next = [...debugLogsRef.current, entry].slice(-MAX_DEBUG_LOG_ENTRIES)
+    debugLogsRef.current = next
+    setDebugLogs(next)
+  }
+
+  function resetDebugLogs() {
+    debugLogsRef.current = []
+    debugLogStartedAtRef.current = performance.now()
+    debugLogNextIdRef.current = 1
+    setDebugLogs([])
+    pushDebugLog('info', 'run', 'Turn started')
+  }
 
   window.__TINKERBOARD__ = {
     activeId: store.activeId,
@@ -495,6 +553,7 @@ export default function App() {
     if (!awaitingRef.current || runningRef.current) {
       return
     }
+    pushDebugLog('warn', 'stream', 'Stopped by user')
     const projectId = storeRef.current.activeId
     const snap = snapshotLive()
     awaitingRef.current = false
@@ -622,6 +681,10 @@ export default function App() {
     const turnDebug: DebugSnapshot = emptyDebugSnapshot()
     debugRef.current = turnDebug
     setDebug(turnDebug)
+    resetDebugLogs()
+    let lastPhaseLog = ''
+    let lastModelLog = ''
+    let streamEnded = false
 
     const pushDebug = (partial: Partial<DebugSnapshot>) => {
       const next: DebugSnapshot = { ...debugRef.current, ...partial }
@@ -687,6 +750,15 @@ export default function App() {
             if (phase) {
               pushLive()
             }
+            const phaseLog = `${phase ?? 'phase'}${
+              typeof rec.summary === 'string' && rec.summary.trim()
+                ? ` — ${rec.summary.trim()}`
+                : ''
+            }`
+            if (phaseLog !== lastPhaseLog) {
+              lastPhaseLog = phaseLog
+              pushDebugLog('info', 'phase', phaseLog)
+            }
             return
           }
           if (event === 'token') {
@@ -720,6 +792,7 @@ export default function App() {
             const line = formatActivity(data)
             if (line) {
               activity.push(line)
+              pushDebugLog('info', 'tool', line)
               if (!isForbiddenChip(line)) {
                 phaseSummary = line
               }
@@ -752,6 +825,11 @@ export default function App() {
                 phaseSummary = 'Pick a design'
               }
               pushLive({ awaitingChoice: true })
+              pushDebugLog(
+                'info',
+                'choice',
+                `Waiting for a choice · ${parsed.length} option${parsed.length === 1 ? '' : 's'}`,
+              )
             }
             return
           }
@@ -773,6 +851,27 @@ export default function App() {
             const parsed = parseDebug(data)
             if (parsed) {
               pushDebug(parsed)
+              const current = debugRef.current
+              if (typeof current.tokensIn === 'number') {
+                const modelLog = [
+                  current.callCount ?? 0,
+                  current.tokensIn,
+                  current.tokensOut ?? 0,
+                  current.runTokensIn ?? 0,
+                  current.runTokensOut ?? 0,
+                ].join(':')
+                if (modelLog !== lastModelLog) {
+                  lastModelLog = modelLog
+                  const call = current.callCount
+                    ? `Call ${current.callCount}`
+                    : 'Current call'
+                  pushDebugLog(
+                    'info',
+                    'model',
+                    `${call} — ${formatDebugCount(current.tokensIn)} in / ${formatDebugCount(current.tokensOut ?? 0)} out`,
+                  )
+                }
+              }
             }
             return
           }
@@ -800,11 +899,23 @@ export default function App() {
             if (usage && (rec.tokens_in !== undefined || rec.tokens_out !== undefined)) {
               pushDebug(usage)
             }
+            if (!streamEnded) {
+              streamEnded = true
+              pushDebugLog(
+                'info',
+                'stream',
+                rec.await === 'choice' ? 'Completed · waiting for choice' : 'Completed',
+              )
+            }
             return
           }
           if (event === 'error') {
             streamError = eventErrorMessage(data)
             setError(streamError)
+            if (!streamEnded) {
+              streamEnded = true
+              pushDebugLog('error', 'stream', streamError)
+            }
           }
         },
       )
@@ -812,6 +923,10 @@ export default function App() {
       if (!controller.signal.aborted) {
         streamError = REACH_ERROR
         setError(REACH_ERROR)
+        if (!streamEnded) {
+          streamEnded = true
+          pushDebugLog('error', 'stream', REACH_ERROR)
+        }
       }
     } finally {
       if (abortRef.current === controller) {
@@ -821,6 +936,13 @@ export default function App() {
         (entry) => entry.id === projectId,
       )
       const stopped = controller.signal.aborted
+      if (stopped && !streamEnded) {
+        streamEnded = true
+        pushDebugLog('warn', 'stream', 'Stopped by user')
+      } else if (!stopped && !streamError && !streamEnded) {
+        streamEnded = true
+        pushDebugLog('warn', 'stream', 'Ended without a completion event')
+      }
       const waitForChoice =
         awaiting &&
         !stopped &&
@@ -928,6 +1050,8 @@ export default function App() {
     liveThoughtRef.current = ''
     setPriorThoughts(storedThoughts)
     setLiveThought('')
+    debugLogsRef.current = []
+    setDebugLogs([])
     clearQueued()
     setRunning(false)
     setLive(restored)
@@ -1065,6 +1189,7 @@ export default function App() {
           liveThought={liveThought}
           priorThoughts={priorThoughts}
           traces={traces}
+          logs={debugLogs}
           onToggle={() =>
             commit((current) => ({ ...current, debugOpen: !current.debugOpen }))
           }

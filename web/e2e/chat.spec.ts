@@ -1309,6 +1309,7 @@ test('inspector is hidden until opened and shows context thought and trace', asy
   await expect(page.locator('[data-inspector-context]')).toBeVisible()
   await expect(page.locator('[data-inspector-thought]')).toBeVisible()
   await expect(page.locator('[data-inspector-trace]')).toBeVisible()
+  await expect(page.locator('[data-inspector-log]')).toBeVisible()
   await expect(page.locator('[data-inspector]')).not.toContainText(/unknown/i)
   await expect(page.locator('[data-inspector]')).not.toContainText(/Compact soon/i)
   await expect(page.locator('[data-inspector]')).not.toContainText(/OPENCODE_KEY/)
@@ -1318,7 +1319,13 @@ test('inspector is hidden until opened and shows context thought and trace', asy
       status: 200,
       contentType: 'text/event-stream',
       body: sseBody([
-        { event: 'phase', data: { phase: 'finish', summary: 'Writing a reply' } },
+        {
+          event: 'phase',
+          data: {
+            phase: 'finish',
+            summary: 'Writing a reply OPENCODE_KEY=sk-live-secret',
+          },
+        },
         { event: 'thought', data: { text: 'Considering the board.' } },
         {
           event: 'trace',
@@ -1331,6 +1338,13 @@ test('inspector is hidden until opened and shows context thought and trace', asy
         {
           event: 'trace',
           data: { name: 'finish', type: 'chain', parent: null, status: 'end' },
+        },
+        {
+          event: 'tool',
+          data: {
+            name: 'search_web',
+            summary: 'Searching architecture references',
+          },
         },
         { event: 'token', data: { text: 'Hello from the board.' } },
         {
@@ -1398,6 +1412,21 @@ test('inspector is hidden until opened and shows context thought and trace', asy
   await expect(page.locator('[data-inspector-context]')).toContainText('Thought')
   await expect(page.locator('[data-context-slice="history"]')).toContainText(
     '20,000 est. tokens (63%)',
+  )
+  await expect(page.locator('[data-debug-log-source="run"]')).toContainText(
+    'Turn started',
+  )
+  await expect(page.locator('[data-debug-log-source="phase"]')).toContainText(
+    'finish — Writing a reply [redacted]',
+  )
+  await expect(page.locator('[data-debug-log-source="tool"]')).toContainText(
+    'Searching the web',
+  )
+  await expect(page.locator('[data-debug-log-source="model"]')).toContainText(
+    'Call 2 — 32,000 in / 800 out',
+  )
+  await expect(page.locator('[data-debug-log-source="stream"]')).toContainText(
+    'Completed',
   )
   await expect(page.locator('[data-inspector]')).not.toContainText(/unknown/i)
   await expect(page.locator('[data-inspector]')).not.toContainText(/Compact soon/i)

@@ -989,6 +989,51 @@ div.working-row {
   color: var(--ink-soft);
 }
 
+.inspector-log-pane {
+  flex-grow: 1.2;
+}
+
+.inspector-log-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inspector-log-entry {
+  margin: 0 0 8px;
+  padding-left: 8px;
+  border-left: 2px solid var(--line);
+}
+
+.inspector-log-entry[data-debug-log-level='warn'] {
+  border-left-color: #b17a24;
+}
+
+.inspector-log-entry[data-debug-log-level='error'] {
+  border-left-color: #b24a42;
+}
+
+.inspector-log-meta,
+.inspector-log-message {
+  display: block;
+}
+
+.inspector-log-meta {
+  margin-bottom: 2px;
+  color: var(--ink-soft);
+  font-size: 0.85em;
+  text-transform: uppercase;
+}
+
+.inspector-log-message {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.inspector-empty {
+  color: var(--ink-soft);
+}
+
 .inspector-rail {
   display: none;
   flex: 1;

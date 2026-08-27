@@ -2,6 +2,7 @@ import {
   CONTEXT_WINDOW_TOKENS,
   buildTraceTree,
   type DebugSlice,
+  type DebugLogEntry,
   type DebugSnapshot,
   type TraceNode,
   type TraceSpan,
@@ -215,12 +216,46 @@ function TracePane({ traces }: { traces: TraceSpan[] }) {
   )
 }
 
+function elapsedLabel(elapsedMs: number): string {
+  return `+${(elapsedMs / 1000).toFixed(2)}s`
+}
+
+function LogPane({ entries }: { entries: DebugLogEntry[] }) {
+  return (
+    <section className="inspector-pane inspector-log-pane" data-inspector-log>
+      <h2 className="inspector-pane-title">Log</h2>
+      <div className="inspector-pane-body">
+        {entries.length ? (
+          <ol className="inspector-log-list">
+            {entries.map((entry) => (
+              <li
+                className="inspector-log-entry"
+                data-debug-log-level={entry.level}
+                data-debug-log-source={entry.source}
+                key={entry.id}
+              >
+                <span className="inspector-log-meta">
+                  {elapsedLabel(entry.elapsedMs)} · {entry.level} · {entry.source}
+                </span>
+                <span className="inspector-log-message">{entry.message}</span>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="inspector-empty">No run events yet.</p>
+        )}
+      </div>
+    </section>
+  )
+}
+
 export function Inspector({
   open,
   snapshot,
   liveThought,
   priorThoughts,
   traces,
+  logs,
   onToggle,
 }: {
   open: boolean
@@ -228,6 +263,7 @@ export function Inspector({
   liveThought: string
   priorThoughts: string[]
   traces: TraceSpan[]
+  logs: DebugLogEntry[]
   onToggle: () => void
 }) {
   return (
@@ -250,6 +286,7 @@ export function Inspector({
           <ContextPane snapshot={snapshot} />
           <ThoughtPane liveThought={liveThought} priorThoughts={priorThoughts} />
           <TracePane traces={traces} />
+          <LogPane entries={logs} />
         </div>
       ) : null}
       <div className="inspector-rail" hidden={open} aria-hidden={open}>

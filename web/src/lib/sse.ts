@@ -76,6 +76,14 @@ export type DebugSnapshot = {
   peakTokensIn?: number
 }
 
+export type DebugLogEntry = {
+  id: number
+  elapsedMs: number
+  level: 'info' | 'warn' | 'error'
+  source: 'run' | 'phase' | 'tool' | 'model' | 'choice' | 'stream'
+  message: string
+}
+
 export type TraceSpan = {
   name: string
   type: string
