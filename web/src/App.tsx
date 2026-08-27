@@ -24,6 +24,7 @@ import {
   isWipeGate,
   optionListing,
   parseChoices,
+  parseCoordinateFacts,
   parseDebug,
   parseThoughtChunk,
   parseTodos,
@@ -36,6 +37,7 @@ import {
   waitSummaryForChoices,
   withChoiceTranscript,
   type DebugLogEntry,
+  type DebugCoordinateFact,
   type DebugSnapshot,
   type DebugThoughtSegment,
   type TraceSpan,
@@ -207,6 +209,7 @@ export default function App() {
   const debugRunIdRef = useRef(0)
   const [liveThought, setLiveThought] = useState('')
   const [liveThoughtSegments, setLiveThoughtSegments] = useState<DebugThoughtSegment[]>([])
+  const [coordinateFacts, setCoordinateFacts] = useState<DebugCoordinateFact[]>([])
   const [priorThoughts, setPriorThoughts] = useState<string[]>(() =>
     thoughtsNewestFirst(activeProject(loadStore()).thoughts),
   )
@@ -648,6 +651,7 @@ export default function App() {
     liveThoughtRef.current = ''
     setLiveThought('')
     setLiveThoughtSegments([])
+    setCoordinateFacts([])
     commit((current) => {
       if (current.activeId !== projectId) {
         return current
@@ -841,6 +845,10 @@ export default function App() {
                 ]
               })
             }
+            return
+          }
+          if (event === 'facts') {
+            setCoordinateFacts(parseCoordinateFacts(data))
             return
           }
           if (event === 'trace') {
@@ -1151,6 +1159,7 @@ export default function App() {
     setPriorThoughts(storedThoughts)
     setLiveThought('')
     setLiveThoughtSegments([])
+    setCoordinateFacts([])
     debugRunIdRef.current += 1
     const emptyDebug = emptyDebugSnapshot()
     debugRef.current = emptyDebug
@@ -1295,6 +1304,7 @@ export default function App() {
           snapshot={debug}
           liveThought={liveThought}
           liveThoughtSegments={liveThoughtSegments}
+          coordinateFacts={coordinateFacts}
           priorThoughts={priorThoughts}
           traces={traces}
           logs={debugLogs}

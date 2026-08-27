@@ -7,7 +7,7 @@ import re
 from collections import Counter
 from typing import Any
 
-from app.diagram import MIN_GAP
+from app.diagram import MIN_GAP, trust_zone_layout_issues
 from app.icons import DEFAULT_ICON, lookup_icon
 from app.nodes.common import (
     emit_phase,
@@ -17,6 +17,7 @@ from app.nodes.common import (
     last_user_text,
     lookup_calls_from_messages,
     parse_add_todo,
+    trust_zone_labels_for_plan,
     upsert_lookup_todo,
 )
 from app.state import BoardState, Todo
@@ -52,6 +53,16 @@ def _match_present(present: set[str], name: str) -> str | None:
             if any(key in have for key in ("web", "alb", "frontend", "static", "load balancer")):
                 return have
     return None
+
+
+def _authoritative_match(present: set[str], name: str) -> str | None:
+    want = _norm(name)
+    if not want:
+        return None
+    if want in present:
+        return want
+    candidates = sorted(have for have in present if want in have or have in want)
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def _item_names(diagram: dict[str, Any]) -> list[str]:
@@ -189,6 +200,7 @@ _REPAIR_TOKENS = (
     "wrong position",
     "planned component",
     "planned connection",
+    "trust zone",
     "trust zones",
     "region conflict",
     "excluded technology",
@@ -338,6 +350,45 @@ def _diagram_contract_text(diagram: dict[str, Any]) -> str:
     return "\n".join(part for part in parts if part)
 
 
+def approved_coordinate_facts(
+    diagram: dict[str, Any], todos: list[Todo] | None = None
+) -> list[dict[str, Any]]:
+    """Return plan-vs-board coordinates as deterministic Inspector facts."""
+    present = _name_set(diagram)
+    tiles = _tiles_by_norm(diagram)
+    facts: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for todo in todos or []:
+        target = add_todo_target(str(todo.get("title") or ""))
+        if target is None:
+            continue
+        name, approved_x, approved_y = target
+        key = _norm(name)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        matched = _authoritative_match(present, name)
+        actual = tiles.get(matched) if matched is not None else None
+        actual_payload = (
+            {"x": float(actual[0]), "y": float(actual[1])}
+            if actual is not None
+            else None
+        )
+        facts.append(
+            {
+                "name": name,
+                "approved": {"x": float(approved_x), "y": float(approved_y)},
+                "actual": actual_payload,
+                "match": bool(
+                    actual is not None
+                    and abs(actual[0] - approved_x) < 1e-9
+                    and abs(actual[1] - approved_y) < 1e-9
+                ),
+            }
+        )
+    return facts
+
+
 def validate_architecture_contract(
     diagram: dict[str, Any],
     todos: list[Todo] | None = None,
@@ -349,13 +400,10 @@ def validate_architecture_contract(
     todos = todos or []
     issues: list[str] = []
     present = _name_set(diagram)
-    planned_adds: list[str] = []
-
     for todo in todos:
         title = str(todo.get("title") or "")
         added = add_todo_name(title)
         if added:
-            planned_adds.append(added)
             if _match_present(present, added) is None:
                 issues.append(f"planned component {added} is missing")
             continue
@@ -369,16 +417,17 @@ def validate_architecture_contract(
         ):
             issues.append(f"planned connection {pair[0]} to {pair[1]} is missing")
 
-    zones = list((brief or {}).get("zones") or [])
-    required_zones = 2 if len(zones) >= 2 or len(planned_adds) >= 4 else 0
-    if required_zones:
+    zone_labels = trust_zone_labels_for_plan(todos, brief=brief)
+    if zone_labels:
         view = (diagram.get("views") or [{}])[0]
         actual_zones = len(view.get("rectangles") or []) if isinstance(view, dict) else 0
-        if actual_zones < required_zones:
+        if actual_zones < len(zone_labels):
             issues.append(
-                f"architecture needs at least {required_zones} trust zones; "
+                f"architecture needs at least {len(zone_labels)} trust zones; "
                 f"board has {actual_zones}"
             )
+        else:
+            issues.extend(trust_zone_layout_issues(diagram, zone_labels))
 
     expected_regions = _region_names(brief or {})
     board_text = _diagram_contract_text(diagram)

@@ -965,6 +965,82 @@ div.working-row {
   border-radius: inherit;
 }
 
+.inspector-thought-disclaimer {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0 !important;
+  padding: 7px 8px;
+  background: color-mix(in srgb, #f0b429 12%, var(--paper));
+  border: 1px solid color-mix(in srgb, #8a5a00 40%, var(--line));
+  border-radius: var(--radius);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+
+.inspector-thought-disclaimer strong {
+  color: #785000;
+  font-size: var(--text-label);
+  text-transform: uppercase;
+}
+
+.inspector-thought-disclaimer span {
+  color: var(--ink-soft);
+}
+
+.inspector-coordinate-facts {
+  margin: 0 0 8px;
+  padding: 8px;
+  background: color-mix(in srgb, var(--chlorite) 8%, var(--paper));
+  border: 1px solid color-mix(in srgb, var(--chlorite) 42%, var(--line));
+  border-radius: var(--radius);
+}
+
+.inspector-coordinate-facts h3,
+.inspector-coordinate-facts p,
+.inspector-coordinate-facts dl,
+.inspector-coordinate-facts dd {
+  margin: 0;
+}
+
+.inspector-coordinate-facts h3 {
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-label);
+  text-transform: uppercase;
+}
+
+.inspector-coordinate-facts > p {
+  margin: 2px 0 7px;
+  color: var(--ink-soft);
+}
+
+.inspector-coordinate-facts dl > div {
+  display: grid;
+  gap: 3px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.inspector-coordinate-facts dt {
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
+
+.inspector-coordinate-facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.inspector-coordinate-facts [data-coordinate-match='true'] {
+  color: var(--chlorite);
+}
+
+.inspector-coordinate-facts [data-coordinate-match='false'] {
+  color: #922b27;
+}
+
 .inspector-thought {
   margin: 0 0 6px;
   overflow: hidden;

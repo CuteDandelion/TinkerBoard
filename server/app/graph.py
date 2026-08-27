@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import time
 from collections.abc import AsyncIterator
@@ -448,6 +449,32 @@ def _custom_event(data: Any) -> tuple[str, Any] | None:
                 payload["call_count"] = call_count
             return "thought", payload
         return None
+    if event == "facts" and isinstance(data.get("coordinates"), list):
+        coordinates: list[dict[str, Any]] = []
+        for raw in data["coordinates"][:20]:
+            if not isinstance(raw, dict):
+                continue
+            name = str(raw.get("name") or "").strip()[:80]
+            approved = _coordinate_pair(raw.get("approved"))
+            actual_raw = raw.get("actual")
+            actual = _coordinate_pair(actual_raw) if actual_raw is not None else None
+            if not name or approved is None or (actual_raw is not None and actual is None):
+                continue
+            coordinates.append(
+                {
+                    "name": name,
+                    "approved": approved,
+                    "actual": actual,
+                    "match": actual == approved,
+                }
+            )
+        if coordinates:
+            return "facts", {
+                "source": "validation",
+                "title": str(data.get("title") or "Authoritative facts")[:80],
+                "coordinates": coordinates,
+            }
+        return None
     if event == "trace":
         payload = {
             "name": data.get("name") or "node",
@@ -498,6 +525,22 @@ def _custom_event(data: Any) -> tuple[str, Any] | None:
     if event == "debug":
         return "debug", {key: value for key, value in data.items() if key != "event"}
     return None
+
+
+def _coordinate_pair(value: Any) -> dict[str, float] | None:
+    if not isinstance(value, dict):
+        return None
+    x, y = value.get("x"), value.get("y")
+    if (
+        isinstance(x, bool)
+        or not isinstance(x, (int, float))
+        or not math.isfinite(x)
+        or isinstance(y, bool)
+        or not isinstance(y, (int, float))
+        or not math.isfinite(y)
+    ):
+        return None
+    return {"x": float(x), "y": float(y)}
 
 
 def _initial_state(

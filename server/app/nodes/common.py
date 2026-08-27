@@ -2328,6 +2328,28 @@ def parse_add_todo(title: str) -> tuple[str, float | None, float | None] | None:
     return name, float(match.group(2)), float(match.group(3))
 
 
+def trust_zone_labels_for_plan(
+    todos: list[Todo] | None,
+    *,
+    brief: dict[str, Any] | None = None,
+    option_zones: list[str] | None = None,
+) -> list[str]:
+    """Return the canonical implicit zones genuinely required by an approved plan."""
+    brief_zones = list(brief.get("zones") or []) if isinstance(brief, dict) else []
+    for candidate in (option_zones, brief_zones):
+        explicit = diagram_ops.canonical_zone_labels(candidate)
+        if len(explicit) >= 2:
+            return explicit
+    planned_adds = {
+        parsed[0].casefold()
+        for todo in todos or []
+        if (parsed := parse_add_todo(str(todo.get("title") or ""))) is not None
+    }
+    if len(planned_adds) >= 4:
+        return ["Public edge", "Data"]
+    return []
+
+
 def is_impossible_board_todo(
     title: str,
     diagram: dict[str, Any] | None,

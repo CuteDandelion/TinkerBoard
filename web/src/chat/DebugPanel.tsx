@@ -2,6 +2,7 @@ import { useDeferredValue, useMemo, useState } from 'react'
 import {
   CONTEXT_WINDOW_TOKENS,
   buildTraceTree,
+  type DebugCoordinateFact,
   type DebugSlice,
   type DebugLogEntry,
   type DebugSnapshot,
@@ -160,10 +161,12 @@ function ThoughtPane({
   liveThought,
   liveThoughtSegments,
   priorThoughts,
+  coordinateFacts,
 }: {
   liveThought: string
   liveThoughtSegments: DebugThoughtSegment[]
   priorThoughts: string[]
+  coordinateFacts: DebugCoordinateFact[]
 }) {
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
@@ -198,6 +201,37 @@ function ThoughtPane({
     <section className="inspector-pane" data-inspector-thought>
       <h2 className="inspector-pane-title">Thought</h2>
       <div className="inspector-pane-body">
+        <p className="inspector-thought-disclaimer" role="note">
+          <strong>Unverified model reasoning</strong>
+          <span>May contain incorrect interpretations. Use authoritative facts below.</span>
+        </p>
+        {coordinateFacts.length ? (
+          <section
+            className="inspector-coordinate-facts"
+            data-inspector-coordinate-facts
+            aria-labelledby="inspector-coordinate-facts-title"
+            aria-live="polite"
+          >
+            <h3 id="inspector-coordinate-facts-title">Authoritative coordinates</h3>
+            <p>Deterministically compared with the approved plan.</p>
+            <dl>
+              {coordinateFacts.map((fact) => (
+                <div key={fact.name}>
+                  <dt>{fact.name}</dt>
+                  <dd>
+                    <span>Approved {fact.approved.x},{fact.approved.y}</span>
+                    <span>
+                      Actual {fact.actual ? `${fact.actual.x},${fact.actual.y}` : 'missing'}
+                    </span>
+                    <strong data-coordinate-match={fact.match}>
+                      {fact.match ? 'Exact match' : 'Mismatch'}
+                    </strong>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ) : null}
         <label className="inspector-search">
           <span>Filter thought</span>
           <input
@@ -328,6 +362,7 @@ export function Inspector({
   snapshot,
   liveThought,
   liveThoughtSegments,
+  coordinateFacts,
   priorThoughts,
   traces,
   logs,
@@ -337,6 +372,7 @@ export function Inspector({
   snapshot: DebugSnapshot | null
   liveThought: string
   liveThoughtSegments: DebugThoughtSegment[]
+  coordinateFacts: DebugCoordinateFact[]
   priorThoughts: string[]
   traces: TraceSpan[]
   logs: DebugLogEntry[]
@@ -364,6 +400,7 @@ export function Inspector({
             liveThought={liveThought}
             liveThoughtSegments={liveThoughtSegments}
             priorThoughts={priorThoughts}
+            coordinateFacts={coordinateFacts}
           />
           <TracePane traces={traces} />
           <LogPane entries={logs} />

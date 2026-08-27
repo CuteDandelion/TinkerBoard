@@ -43,6 +43,7 @@ from app.nodes.common import (
     rewrite_generic_item_descriptions,
     specific_item_description,
     tool_result_notes,
+    trust_zone_labels_for_plan,
     upsert_lookup_todo,
     user_asked_replace,
 )
@@ -217,6 +218,7 @@ def _filter_tool_calls(
     remaining: int,
     lookups_left: int,
     searches_left: int = MAX_SEARCHES_PER_TURN,
+    allow_zone_mutations: bool = True,
 ) -> Any | None:
     """Keep an ordered mutation batch within the hard wave budget."""
     calls = list(getattr(response, "tool_calls", None) or [])
@@ -231,6 +233,8 @@ def _filter_tool_calls(
     searches = 0
     for call in calls:
         name = _call_name(call)
+        if not allow_zone_mutations and name in {"add_rectangle", "add_text"}:
+            continue
         if name in LOOKUP_TOOLS:
             if len(lookups) >= lookups_left:
                 continue
@@ -282,22 +286,19 @@ async def execute_model(state: BoardState) -> dict:
         system += (
             "\nThe approved Pending todos are canonical. Their preflighted names, "
             "actions, and coordinates are the source of truth; earlier user request "
-            "wording is context only and must not override their coordinates."
+            "wording is context only and must not override their coordinates. "
+            "Do not add trust-zone rectangles or labels; deterministic reconciliation "
+            "owns any implicit zones after the approved component plan is complete."
         )
     chosen = _chosen_option(state)
     if chosen is not None:
         zones = [str(zone).strip() for zone in (chosen.get("zones") or []) if str(zone).strip()]
-        if len(zones) < 2:
-            zones = ["Public edge", "Data"]
         title = str(chosen.get("title") or "").strip()
         system += (
             f"\nApproved option {chosen.get('key')}"
             + (f": {title}" if title else "")
-            + f". Trust zones: {', '.join(zones)}. "
-            "After approval, place items inside those zones. "
-            "Draw at least two rectangles with distinct colors and textBox labels "
-            "(public vs data at minimum). Do not skip rectangles. "
-            "Draw surgically by batching pending add_item / connect / add_rectangle "
+            + (f". Trust-zone policy: {', '.join(zones)}. " if zones else ". ")
+            + "Draw surgically by batching pending add_item / connect "
             "calls in exact todo order. "
             "Do not call replace_diagram. Every add_item needs a short role description."
         )
@@ -311,7 +312,7 @@ async def execute_model(state: BoardState) -> dict:
     if state.get("replace_approved") or (user_asked_replace(user) and state.get("choice") == 2):
         system += (
             "\nReplace was approved and the board was cleared. "
-            "Draw the new design with add_item / connect / add_rectangle, "
+            "Draw the new design with add_item / connect, "
             "batching pending calls in exact todo order. Do not call replace_diagram."
         )
     if notes:
@@ -344,13 +345,14 @@ async def execute_model(state: BoardState) -> dict:
             remaining=remaining,
             lookups_left=lookups_left,
             searches_left=searches_left,
+            allow_zone_mutations=not bool(state.get("plan_approved")),
         )
 
     response = await _ask(system)
     if response is None and remaining > 0:
         response = await _ask(
             system
-            + "\nDo not call search_icons, search_web, or get_diagram. Call the pending add_item, move_item, add_rectangle, or connect tools now in exact todo order, up to the remaining action budget. After approval, include at least two trust-boundary rectangles with distinct colors and textBox labels, place items inside the zones, and do not call replace_diagram."
+            + "\nDo not call search_icons, search_web, get_diagram, add_rectangle, or add_text. Call the pending add_item, move_item, or connect tools now in exact todo order, up to the remaining action budget. Deterministic reconciliation owns implicit trust zones. Do not call replace_diagram."
         )
     if response is None:
         return {}
@@ -496,28 +498,6 @@ def _publish_board(model: dict[str, Any], board: BoardSession | None) -> None:
     emit({"event": "diagram", "diagram": diagram_ops.client_diagram(model)})
 
 
-def _added_view_entries(
-    before: list[Any], after: list[Any]
-) -> list[dict[str, Any]]:
-    remaining = [
-        json.dumps(entry, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        for entry in before
-        if isinstance(entry, dict)
-    ]
-    added: list[dict[str, Any]] = []
-    for entry in after:
-        if not isinstance(entry, dict):
-            continue
-        signature = json.dumps(
-            entry, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-        )
-        if signature in remaining:
-            remaining.remove(signature)
-        else:
-            added.append(entry)
-    return added
-
-
 def _event_label(value: Any) -> str:
     return " ".join(str(value or "").split())[:80]
 
@@ -527,17 +507,45 @@ def _emit_zone_deltas(
 ) -> None:
     before_view = (before_model.get("views") or [{}])[0]
     after_view = (after_model.get("views") or [{}])[0]
-    rectangles = _added_view_entries(
-        list(before_view.get("rectangles") or []),
-        list(after_view.get("rectangles") or []),
-    )
-    labels = [
-        _event_label(box.get("content"))
-        for box in _added_view_entries(
-            list(before_view.get("textBoxes") or []),
-            list(after_view.get("textBoxes") or []),
-        )
+    before_rectangles = _view_entries_by_id(before_view.get("rectangles") or [])
+    after_rectangles = _view_entries_by_id(after_view.get("rectangles") or [])
+    before_labels = _view_entries_by_id(before_view.get("textBoxes") or [])
+    after_labels = _view_entries_by_id(after_view.get("textBoxes") or [])
+    rectangles = [
+        entry for entry_id, entry in after_rectangles.items() if entry_id not in before_rectangles
     ]
+    labels = [
+        _event_label(entry.get("content"))
+        for entry_id, entry in after_labels.items()
+        if entry_id not in before_labels
+    ]
+    updated = sum(
+        before[entry_id] != after[entry_id]
+        for before, after in (
+            (before_rectangles, after_rectangles),
+            (before_labels, after_labels),
+        )
+        for entry_id in before.keys() & after.keys()
+    )
+    removed = sum(
+        len(before.keys() - after.keys())
+        for before, after in (
+            (before_rectangles, after_rectangles),
+            (before_labels, after_labels),
+        )
+    )
+    if updated or removed:
+        emit(
+            {
+                "event": "tool",
+                "name": "reconcile_trust_zones",
+                "summary": (
+                    f"reconciled trust zones · {len(rectangles) + len(labels)} added · "
+                    f"{updated} updated · {removed} removed"
+                ),
+            }
+        )
+        return
     for index, _rectangle in enumerate(rectangles):
         label = labels[index] if index < len(labels) else ""
         summary = f"added rectangle {label}" if label else "added rectangle"
@@ -550,6 +558,14 @@ def _emit_zone_deltas(
                 "summary": f"added text {label}" if label else "added text",
             }
         )
+
+
+def _view_entries_by_id(entries: list[Any]) -> dict[str, dict[str, Any]]:
+    return {
+        str(entry.get("id")): entry
+        for entry in entries
+        if isinstance(entry, dict) and entry.get("id")
+    }
 
 
 def _item_tile(model: dict[str, Any], item_id: str) -> tuple[float, float] | None:
@@ -690,17 +706,6 @@ def apply_plan_todos(
                 }
             )
         _publish_board(next_model, board)
-    items = [item for item in (next_model.get("items") or []) if isinstance(item, dict)]
-    parsed = coerce_brief(brief) if brief else None
-    zones = list((parsed or {}).get("zones") or [])
-    if items and (zones or len(items) >= 4):
-        before_zones = next_model
-        try:
-            next_model = diagram_ops.ensure_trust_zones(next_model, zones)
-        except Exception:
-            return next_model
-        _emit_zone_deltas(before_zones, next_model)
-        _publish_board(next_model, board)
     return next_model
 
 
@@ -723,13 +728,12 @@ def _with_trust_zones(
     if not items:
         return diagram or {}
     chosen = _chosen_option(state)
-    zones = list((chosen or {}).get("zones") or [])
-    brief = coerce_brief(state.get("brief")) or {}
+    zones = trust_zone_labels_for_plan(
+        list(state.get("todos") or []),
+        brief=state.get("brief"),
+        option_zones=list((chosen or {}).get("zones") or []),
+    )
     if not zones:
-        zones = list(brief.get("zones") or [])
-    if not zones and not (
-        state.get("choice") or state.get("plan_approved") or len(items) >= 4
-    ):
         return diagram or {}
     try:
         next_model = diagram_ops.ensure_trust_zones(diagram or {}, zones)
@@ -740,11 +744,7 @@ def _with_trust_zones(
     if board is not None:
         with board.lock:
             board.model = next_model
-    prev_view = ((diagram or {}).get("views") or [{}])[0]
-    next_view = (next_model.get("views") or [{}])[0]
-    if len(next_view.get("rectangles") or []) != len(prev_view.get("rectangles") or []) or len(
-        next_view.get("textBoxes") or []
-    ) != len(prev_view.get("textBoxes") or []):
+    if next_model != (diagram or {}):
         emit({"event": "diagram", "diagram": diagram_ops.client_diagram(next_model)})
     return next_model
 

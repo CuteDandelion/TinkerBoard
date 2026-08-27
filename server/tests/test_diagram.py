@@ -19,6 +19,7 @@ from app.diagram import (
     remove_item,
     replace_diagram,
     to_compact,
+    trust_zone_layout_issues,
     update_item,
 )
 from app.icons import icon_for_name, search_icons
@@ -487,6 +488,90 @@ def test_ensure_trust_zones_ignores_zone_label_case():
     keys = [text.casefold() for text in contents]
     assert keys.count("public edge") == 1
     assert keys.count("data") == 1
+
+
+def test_ensure_trust_zones_canonicalizes_semantic_duplicate_labels():
+    model = empty_model()
+    model, _ = add_item(model, "API", "server", "", 0, 0)
+    model, _ = add_item(model, "Worker", "server", "", 6, 0)
+    model, _ = add_rectangle(model, -6, 0, 0, 4, label="Public Zone")
+    model, _ = add_rectangle(model, 0, -4, 6, 0, label="Compute Zone")
+    model, _ = add_text(model, -6, 0, "Public edge")
+    model, _ = add_text(model, 0, -4, "App")
+
+    next_model = ensure_trust_zones(model, ["Public edge", "Application"])
+
+    labels = [box["content"] for box in next_model["views"][0]["textBoxes"]]
+    tiles = [box["tile"] for box in next_model["views"][0]["textBoxes"]]
+    assert labels == ["Public edge", "Application"]
+    assert len({(tile["x"], tile["y"]) for tile in tiles}) == 2
+
+
+def test_trust_zone_layout_detects_nearby_label_collision():
+    model = empty_model()
+    model, _ = add_item(model, "API", "server", "", 0, 0)
+    model, _ = add_item(model, "Worker", "server", "", 6, 0)
+    model = ensure_trust_zones(model, ["Public edge", "Application"])
+    boxes = model["views"][0]["textBoxes"]
+    boxes[1]["tile"] = {"x": boxes[0]["tile"]["x"] + 0.5, "y": boxes[0]["tile"]["y"]}
+
+    assert "trust zone labels overlap" in trust_zone_layout_issues(
+        model, ["Public edge", "Application"]
+    )
+
+
+def test_trust_zone_layout_rejects_partial_overlap_but_allows_touching_edges():
+    model = empty_model()
+    model, _ = add_item(model, "API", "server", "", -4, 0)
+    model, _ = add_item(model, "Worker", "server", "", 4, 0)
+    model, _ = add_rectangle(model, -8, -4, 0, 4, label="Public edge")
+    model, _ = add_rectangle(model, -1, -4, 8, 4, label="Application")
+    assert "trust zone rectangles overlap" in trust_zone_layout_issues(
+        model, ["Public edge", "Application"]
+    )
+    repaired = ensure_trust_zones(model, ["Public edge", "Application"])
+    assert "trust zone rectangles overlap" not in trust_zone_layout_issues(
+        repaired, ["Public edge", "Application"]
+    )
+
+    touching = empty_model()
+    touching, _ = add_rectangle(touching, -8, -4, 0, 4, label="Public edge")
+    touching, _ = add_rectangle(touching, 0, -4, 8, 4, label="Application")
+    assert "trust zone rectangles overlap" not in trust_zone_layout_issues(
+        touching, ["Public edge", "Application"]
+    )
+
+
+def test_ensure_trust_zones_replaces_prior_custom_zone_labels():
+    model = empty_model()
+    model, _ = add_item(model, "API", "server", "", 0, 0)
+    model, _ = add_item(model, "Worker", "server", "", 6, 0)
+    model = ensure_trust_zones(model, ["Network", "Secrets"])
+
+    next_model = ensure_trust_zones(model, ["Audit", "Runtime"])
+
+    assert [box["content"] for box in next_model["views"][0]["textBoxes"]] == [
+        "Audit",
+        "Runtime",
+    ]
+
+
+def test_ensure_trust_zones_replaces_custom_labels_when_zone_count_changes():
+    for before, after in (
+        (["Network", "Secrets", "Audit"], ["Ingress", "Runtime"]),
+        (["Network", "Secrets"], ["Ingress", "Runtime", "Audit"]),
+    ):
+        model = empty_model()
+        model, _ = add_item(model, "API", "server", "", 0, 0)
+        model, _ = add_item(model, "Worker", "server", "", 6, 0)
+        model = ensure_trust_zones(model, before)
+
+        next_model = ensure_trust_zones(model, after)
+
+        assert [box["content"] for box in next_model["views"][0]["textBoxes"]] == [
+            "Public edge",
+            *after[1:],
+        ]
 
 
 def test_add_rectangle_assigns_distinct_colors_and_labels():

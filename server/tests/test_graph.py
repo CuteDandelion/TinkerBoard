@@ -230,6 +230,66 @@ def test_custom_event_passes_thought_and_trace() -> None:
     }
 
 
+def test_custom_event_passes_authoritative_coordinate_facts() -> None:
+    from app.graph import _custom_event
+
+    payload = {
+        "source": "validation",
+        "title": "Authoritative coordinates",
+        "coordinates": [
+            {
+                "name": "Lambda",
+                "approved": {"x": 3.0, "y": 0.0},
+                "actual": {"x": 3.0, "y": 0.0},
+                "match": True,
+            }
+        ],
+    }
+
+    assert _custom_event({"event": "facts", **payload}) == ("facts", payload)
+
+
+def test_custom_event_validates_and_recomputes_coordinate_facts() -> None:
+    from app.graph import _custom_event
+
+    result = _custom_event(
+        {
+            "event": "facts",
+            "title": "Authoritative coordinates",
+            "coordinates": [
+                {
+                    "name": "invalid",
+                    "approved": {"x": "3", "y": 0},
+                    "actual": {"x": 3, "y": 0},
+                    "match": True,
+                },
+                {
+                    "name": "Lambda",
+                    "approved": {"x": 3, "y": 0},
+                    "actual": {"x": 3, "y": 0},
+                    "match": False,
+                },
+            ],
+        }
+    )
+
+    assert result == (
+        "facts",
+        {
+            "source": "validation",
+            "title": "Authoritative coordinates",
+            "coordinates": [
+                {
+                    "name": "Lambda",
+                    "approved": {"x": 3.0, "y": 0.0},
+                    "actual": {"x": 3.0, "y": 0.0},
+                    "match": True,
+                }
+            ],
+        },
+    )
+
+
 def test_trace_handler_nests_llm_under_graph_node(monkeypatch) -> None:
     captured: list[dict] = []
     monkeypatch.setattr("app.nodes.common.emit", lambda payload: captured.append(payload))

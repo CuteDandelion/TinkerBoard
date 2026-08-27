@@ -19,6 +19,7 @@ from app.nodes.common import (
     message_text,
 )
 from app.nodes.observe import (
+    approved_coordinate_facts,
     is_repairable_issue,
     validate_architecture_contract,
     validate_diagram,
@@ -65,6 +66,35 @@ async def qa_node(state: BoardState) -> dict:
         f"Observation: {state.get('observation') or '(none)'}\nBoard: {compact}"
     )
     if state.get("plan_approved"):
+        coordinate_facts = approved_coordinate_facts(
+            diagram, list(state.get("todos") or [])
+        )
+        if coordinate_facts:
+            emit(
+                {
+                    "event": "facts",
+                    "source": "validation",
+                    "title": "Authoritative coordinates",
+                    "coordinates": coordinate_facts,
+                }
+            )
+            fact_lines = []
+            for fact in coordinate_facts:
+                approved = fact["approved"]
+                actual = fact.get("actual")
+                actual_text = (
+                    f"{actual['x']:g},{actual['y']:g}" if actual is not None else "missing"
+                )
+                verdict = "exact match" if fact.get("match") else "mismatch"
+                fact_lines.append(
+                    f"{fact['name']}: approved {approved['x']:g},{approved['y']:g}; "
+                    f"actual {actual_text}; {verdict}"
+                )
+            review_context += (
+                "\nAuthoritative deterministic coordinate facts (do not reinterpret "
+                "the compact Board encoding): "
+                + " | ".join(fact_lines)
+            )
         canonical = [
             str(todo.get("title") or "").strip()
             for todo in state.get("todos") or []

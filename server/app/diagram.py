@@ -296,9 +296,47 @@ def add_text(
 
 
 def _zone_labels(zones: list[str] | None) -> list[str]:
-    labels = [str(zone).strip() for zone in (zones or []) if str(zone).strip()]
+    labels = canonical_zone_labels(zones)
     if len(labels) < 2:
         return ["Public edge", "Data"]
+    return labels
+
+
+_ZONE_SUFFIX = re.compile(r"(?i)\s+(?:zone|tier|boundary)$")
+_ZONE_ROLES = {
+    "public": "Public edge",
+    "public edge": "Public edge",
+    "edge": "Public edge",
+    "ingress": "Public edge",
+    "compute": "Application",
+    "app": "Application",
+    "application": "Application",
+    "service": "Application",
+    "data": "Data",
+    "database": "Data",
+    "storage": "Data",
+}
+
+
+def canonical_zone_role(label: str) -> str | None:
+    key = re.sub(r"\s+", " ", (label or "").strip()).casefold()
+    key = _ZONE_SUFFIX.sub("", key).strip()
+    return _ZONE_ROLES.get(key)
+
+
+def canonical_zone_labels(zones: list[str] | None) -> list[str]:
+    labels: list[str] = []
+    seen: set[str] = set()
+    for zone in zones or []:
+        raw = re.sub(r"\s+", " ", str(zone or "").strip())
+        if not raw:
+            continue
+        label = canonical_zone_role(raw) or raw
+        key = label.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        labels.append(label)
     return labels
 
 
@@ -324,22 +362,29 @@ def _trust_zone_specs(
     bounds = _item_bounds(view) or (-12.0, 12.0, -8.0, 8.0)
     min_x, max_x, min_y, max_y = bounds
     if len(labels) >= 3:
-        mid_x = (min_x + max_x) / 2
-        mid_y = (min_y + max_y) / 2
+        width = (max_x - min_x) / len(labels)
+        colors = ("color1", "color6", "color4", "color2", "color5")
         return [
-            (labels[0], min_x, min_y, mid_x, max_y, "color1"),
-            (labels[1], mid_x - 1, min_y + 1, max_x, mid_y + 2, "color6"),
-            (labels[2], mid_x, min_y, max_x, max_y, "color4"),
+            (
+                label,
+                min_x + index * width,
+                min_y,
+                min_x + (index + 1) * width,
+                max_y,
+                colors[index % len(colors)],
+            )
+            for index, label in enumerate(labels)
         ]
     mid_y = (min_y + max_y) / 2
     return [
         (labels[0], min_x, mid_y, max_x, max_y, "color1"),
-        (labels[1], min_x, min_y, max_x, mid_y + 1, "color4"),
+        (labels[1], min_x, min_y, max_x, mid_y, "color4"),
     ]
 
 
 def _zone_label_key(text: str) -> str:
-    return re.sub(r"\s+", " ", (text or "").strip()).casefold()
+    canonical = canonical_zone_role(text)
+    return (canonical or re.sub(r"\s+", " ", (text or "").strip())).casefold()
 
 
 def _has_zone_label(view: dict[str, Any], label: str) -> bool:
@@ -352,23 +397,158 @@ def _has_zone_label(view: dict[str, Any], label: str) -> bool:
     )
 
 
-def _dedupe_zone_labels(view: dict[str, Any]) -> None:
-    seen: set[str] = set()
-    kept: list[dict[str, Any]] = []
-    for box in view.get("textBoxes") or []:
+def _rectangle_bounds(rectangle: dict[str, Any]) -> tuple[float, float, float, float] | None:
+    start = rectangle.get("from") or {}
+    end = rectangle.get("to") or {}
+    x1, y1 = _as_number(start.get("x")), _as_number(start.get("y"))
+    x2, y2 = _as_number(end.get("x")), _as_number(end.get("y"))
+    if None in (x1, y1, x2, y2):
+        return None
+    return min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)
+
+
+def _rectangles_overlap(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    a, b = _rectangle_bounds(left), _rectangle_bounds(right)
+    if a is None or b is None:
+        return False
+    width = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    height = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    intersection = width * height
+    return intersection > 1e-9
+
+
+def trust_zone_layout_issues(model: Model, zones: list[str] | None) -> list[str]:
+    labels = _zone_labels(zones)
+    view = _primary_view(_clone(model))
+    rectangles = [rect for rect in view.get("rectangles") or [] if isinstance(rect, dict)]
+    issues: list[str] = []
+    if any(
+        _rectangles_overlap(left, right)
+        for index, left in enumerate(rectangles)
+        for right in rectangles[index + 1 :]
+    ):
+        issues.append("trust zone rectangles overlap")
+    wanted = {_zone_label_key(label) for label in labels}
+    boxes = [
+        box
+        for box in view.get("textBoxes") or []
+        if isinstance(box, dict)
+        and _zone_label_key(str(box.get("content") or "")) in wanted
+    ]
+    counts: dict[str, int] = {}
+    tiles: list[tuple[float, float]] = []
+    for box in boxes:
         key = _zone_label_key(str(box.get("content") or ""))
-        if not key or key in seen:
+        if key:
+            counts[key] = counts.get(key, 0) + 1
+        tile = box.get("tile") or {}
+        x, y = _as_number(tile.get("x")), _as_number(tile.get("y"))
+        if x is not None and y is not None:
+            tiles.append((x, y))
+    if (
+        any(counts.get(_zone_label_key(label), 0) != 1 for label in labels)
+        or _zone_label_boxes_overlap(boxes)
+    ):
+        issues.append("trust zone labels overlap")
+    return issues
+
+
+def _zone_label_boxes_overlap(boxes: list[dict[str, Any]]) -> bool:
+    spans: list[tuple[float, float, float]] = []
+    for box in boxes:
+        tile = box.get("tile") or {}
+        x, y = _as_number(tile.get("x")), _as_number(tile.get("y"))
+        if x is None or y is None:
             continue
-        seen.add(key)
-        kept.append(box)
-    view["textBoxes"] = kept
+        width = max(2.0, len(str(box.get("content") or "")) / 3.5)
+        if any(
+            abs(y - other_y) < 1.0 and x < other_end and x + width > other_x
+            for other_x, other_end, other_y in spans
+        ):
+            return True
+        spans.append((x, x + width, y))
+    return False
 
 
-def _append_zone_label(view: dict[str, Any], tile: dict[str, Any], label: str) -> None:
+def _reconcile_zone_labels(
+    view: dict[str, Any],
+    labels: list[str],
+    *,
+    prior_owned_ids: set[str] | None = None,
+) -> None:
+    known_roles = set(_ZONE_ROLES.values())
+    wanted_keys = {_zone_label_key(label) for label in labels}
+    owned_ids = _owned_zone_label_ids(view) | set(prior_owned_ids or ())
+    existing = {
+        _zone_label_key(str(box.get("content") or "")): box
+        for box in view.get("textBoxes") or []
+        if isinstance(box, dict) and _zone_label_key(str(box.get("content") or ""))
+    }
+    view["textBoxes"] = [
+        box
+        for box in view.get("textBoxes") or []
+        if str(box.get("id") or "") not in owned_ids
+        and canonical_zone_role(str(box.get("content") or "")) not in known_roles
+        and _zone_label_key(str(box.get("content") or "")) not in wanted_keys
+    ]
+    placed: list[dict[str, Any]] = []
+    for rect, label in zip(view.get("rectangles") or [], labels):
+        origin = rect.get("from") or {}
+        tile = dict(origin) if isinstance(origin, dict) else {"x": 0, "y": 0}
+        while _zone_label_boxes_overlap(
+            [*placed, {"tile": tile, "content": label}]
+        ):
+            tile["y"] = float(tile.get("y") or 0) + 1.25
+        prior = existing.get(_zone_label_key(label)) or {}
+        _append_zone_label(view, tile, label, box_id=str(prior.get("id") or ""))
+        placed.append({"tile": tile, "content": label})
+
+
+def _owned_zone_label_ids(view: dict[str, Any]) -> set[str]:
+    boxes = [box for box in view.get("textBoxes") or [] if isinstance(box, dict)]
+    used: set[str] = set()
+    max_shift = max(3.0, 1.25 * len(view.get("rectangles") or []))
+    for rectangle in view.get("rectangles") or []:
+        origin = rectangle.get("from") or {}
+        x, y = _as_number(origin.get("x")), _as_number(origin.get("y"))
+        if x is None or y is None:
+            continue
+        candidates: list[tuple[float, str]] = []
+        for box in boxes:
+            box_id = str(box.get("id") or "")
+            tile = box.get("tile") or {}
+            box_x, box_y = _as_number(tile.get("x")), _as_number(tile.get("y"))
+            if (
+                not box_id
+                or box_id in used
+                or box_x is None
+                or box_y is None
+                or abs(box_x - x) > 1e-9
+                or box_y < y - 1e-9
+                or box_y - y > max_shift
+            ):
+                continue
+            candidates.append((box_y - y, box_id))
+        if candidates:
+            used.add(min(candidates)[1])
+    return used
+
+
+def _append_zone_label(
+    view: dict[str, Any],
+    tile: dict[str, Any],
+    label: str,
+    *,
+    box_id: str = "",
+) -> None:
     if _has_zone_label(view, label):
         return
     box = normalize_textbox(
-        {"tile": {"x": tile.get("x", 0), "y": tile.get("y", 0)}, "content": label}
+        {
+            "id": box_id,
+            "tile": {"x": tile.get("x", 0), "y": tile.get("y", 0)},
+            "content": label,
+        }
     )
     if box is not None:
         view.setdefault("textBoxes", []).append(box)
@@ -379,17 +559,21 @@ def ensure_trust_zones(model: Model, zones: list[str] | None = None) -> Model:
     view = _primary_view(next_model)
     _normalize_view_zones(view)
     labels = _zone_labels(zones)
-    if len(view["rectangles"]) >= 2:
+    prior_owned_ids = _owned_zone_label_ids(view)
+    if len(view["rectangles"]) >= len(labels) and not any(
+        _rectangles_overlap(left, right)
+        for index, left in enumerate(view["rectangles"])
+        for right in view["rectangles"][index + 1 :]
+    ):
+        view["rectangles"] = view["rectangles"][: len(labels)]
         _ensure_distinct_rectangle_colors(view)
-        _dedupe_zone_labels(view)
-        for rect, label in zip(view["rectangles"], labels):
-            origin = rect.get("from") or {}
-            _append_zone_label(view, origin if isinstance(origin, dict) else {}, label)
+        _reconcile_zone_labels(view, labels, prior_owned_ids=prior_owned_ids)
         return next_model
     has_items = bool(next_model.get("items") or view.get("items"))
     if not has_items:
         return next_model
     view["rectangles"] = []
+    _reconcile_zone_labels(view, [], prior_owned_ids=prior_owned_ids)
     for label, fx, fy, tx, ty, color in _trust_zone_specs(view, labels):
         rect = normalize_rectangle(
             {"from": {"x": fx, "y": fy}, "to": {"x": tx, "y": ty}, "color": color}
@@ -397,7 +581,7 @@ def ensure_trust_zones(model: Model, zones: list[str] | None = None) -> Model:
         if rect is None:
             continue
         view["rectangles"].append(rect)
-        _append_zone_label(view, {"x": fx, "y": fy}, label)
+    _reconcile_zone_labels(view, labels)
     _ensure_distinct_rectangle_colors(view)
     return next_model
 

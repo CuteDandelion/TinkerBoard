@@ -7,7 +7,7 @@ from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from app.diagram import MIN_GAP, add_item, connect, empty_model
+from app.diagram import MIN_GAP, add_item, add_rectangle, connect, empty_model
 from app.nodes.common import (
     capacity_clause,
     compact_go_messages,
@@ -20,6 +20,7 @@ from app.nodes.common import (
     role_description,
     specific_item_description,
     tool_result_notes,
+    trust_zone_labels_for_plan,
     split_role_and_config,
     with_capacity_clause,
 )
@@ -579,17 +580,22 @@ def test_apply_plan_todos_logs_description_and_trust_zone_reconciliation(
         model, _ = add_item(model, name, "server", "server", index * 4, 0)
     monkeypatch.setattr("app.nodes.execute.emit", events.append)
 
+    brief = {
+        "title": "EU service",
+        "summary": "A regional service",
+        "placement": "aws",
+        "scale": "10k users",
+        "tradeoffs": ["Managed services"],
+        "zones": ["Public edge", "Application", "Data"],
+    }
     result = apply_plan_todos(
         model,
         [],
-        brief={
-            "title": "EU service",
-            "summary": "A regional service",
-            "placement": "aws",
-            "scale": "10k users",
-            "tradeoffs": ["Managed services"],
-            "zones": ["Public edge", "Application", "Data"],
-        },
+        brief=brief,
+    )
+    result = _with_trust_zones(
+        {"messages": [], "diagram": result, "todos": [], "brief": brief},
+        result,
     )
 
     tool_events = [event for event in events if event.get("event") == "tool"]
@@ -954,6 +960,60 @@ def test_execute_model_marks_preflighted_approved_todos_as_canonical(
     assert "must not override their coordinates" in captured["system"].lower()
 
 
+def test_execute_model_discards_implicit_zone_tools_after_plan_approval(
+    monkeypatch,
+) -> None:
+    class FakeModel:
+        async def ainvoke(self, _messages):
+            return AIMessage(
+                content=" ",
+                tool_calls=[
+                    {
+                        "name": "add_rectangle",
+                        "id": "zone-1",
+                        "args": {
+                            "from_x": -4,
+                            "from_y": -2,
+                            "to_x": 4,
+                            "to_y": 2,
+                            "label": "Public Zone",
+                        },
+                    },
+                    {
+                        "name": "add_item",
+                        "id": "api-1",
+                        "args": {
+                            "name": "API",
+                            "icon": "server",
+                            "description": "Receives requests.",
+                            "x": 0,
+                            "y": 0,
+                        },
+                    },
+                ],
+            )
+
+    monkeypatch.setattr("app.nodes.execute._bound_model", lambda: FakeModel())
+    result = asyncio.run(
+        execute_model(
+            {
+                "messages": [{"role": "user", "content": "Add an API."}],
+                "diagram": empty_model(),
+                "todos": [
+                    {"id": "1", "title": "Add API at 0,0", "status": "in_progress"}
+                ],
+                "observation": "",
+                "qa": {"ok": True, "issues": []},
+                "cycle": 0,
+                "tool_calls_this_wave": 0,
+                "plan_approved": True,
+            }
+        )
+    )
+
+    assert [call["name"] for call in result["messages"][0].tool_calls] == ["add_item"]
+
+
 def test_execute_node_propagates_the_approved_plan_to_the_model(monkeypatch) -> None:
     captured: dict[str, str] = {}
 
@@ -1166,6 +1226,38 @@ def test_with_trust_zones_after_choice() -> None:
     assert "Data" in labels
 
 
+def test_small_approved_plan_does_not_add_implicit_trust_zones() -> None:
+    model, _ = add_item(empty_model(), "API", "server", "", 0, 0)
+    model, _ = add_item(model, "Lambda", "server", "", 3, 0)
+    state: BoardState = {
+        "messages": [],
+        "diagram": model,
+        "todos": [
+            {"id": "1", "title": "Add API at 0,0", "status": "done"},
+            {"id": "2", "title": "Add Lambda at 3,0", "status": "done"},
+            {"id": "3", "title": "Connect API to Lambda", "status": "done"},
+        ],
+        "observation": "",
+        "qa": {"ok": True, "issues": []},
+        "cycle": 0,
+        "tool_calls_this_wave": 0,
+        "plan_approved": True,
+    }
+
+    next_model = _with_trust_zones(state, model)
+
+    assert next_model["views"][0]["rectangles"] == []
+    assert next_model["views"][0]["textBoxes"] == []
+
+
+def test_trust_zone_policy_falls_back_to_valid_brief_zones() -> None:
+    assert trust_zone_labels_for_plan(
+        [{"id": "1", "title": "Add API at 0,0", "status": "done"}],
+        brief={"zones": ["Public Zone", "Compute Zone"]},
+        option_zones=["Public Zone"],
+    ) == ["Public edge", "Application"]
+
+
 def test_with_trust_zones_logs_each_fallback_zone_mutation(monkeypatch) -> None:
     events: list[dict] = []
     model, _ = add_item(empty_model(), "API", "server", "", 0, 0)
@@ -1199,6 +1291,43 @@ def test_with_trust_zones_logs_each_fallback_zone_mutation(monkeypatch) -> None:
         },
     ]
     assert len(next_model["views"][0]["rectangles"]) == 2
+
+
+def test_with_trust_zones_publishes_same_count_label_reconciliation(monkeypatch) -> None:
+    events: list[dict] = []
+    model, _ = add_item(empty_model(), "API", "server", "", 0, 0)
+    model, _ = add_item(model, "Worker", "server", "", 6, 0)
+    model, _ = add_rectangle(model, -6, 0, 0, 4, label="Public Zone")
+    model, _ = add_rectangle(model, 0, -4, 6, 0, label="Compute Zone")
+    state: BoardState = {
+        "messages": [],
+        "diagram": model,
+        "todos": [],
+        "observation": "",
+        "qa": {"ok": True, "issues": []},
+        "cycle": 0,
+        "tool_calls_this_wave": 0,
+        "choice": 1,
+        "options": [{"key": 1, "zones": ["Public edge", "Application"]}],
+    }
+    monkeypatch.setattr("app.nodes.execute.emit", events.append)
+
+    next_model = _with_trust_zones(state, model)
+
+    assert [box["content"] for box in next_model["views"][0]["textBoxes"]] == [
+        "Public edge",
+        "Application",
+    ]
+    assert any(event.get("event") == "diagram" for event in events)
+    assert {
+        "event": "tool",
+        "name": "reconcile_trust_zones",
+        "summary": "reconciled trust zones · 0 added · 2 updated · 0 removed",
+    } in events
+
+    events.clear()
+    assert _with_trust_zones(state, next_model) == next_model
+    assert not any(event.get("event") == "diagram" for event in events)
 
 
 def test_execute_model_includes_zones_in_prompt(monkeypatch) -> None:
@@ -1739,7 +1868,11 @@ def _architecture_draw(brief: dict | None = None) -> dict:
         {"id": "4", "title": "Connect CloudFront CDN to API", "status": "pending"},
         {"id": "5", "title": "Connect API to Postgres", "status": "pending"},
     ]
-    return apply_plan_todos({"items": []}, todos, brief=brief)
+    model = apply_plan_todos({"items": []}, todos, brief=brief)
+    return _with_trust_zones(
+        {"messages": [], "diagram": model, "todos": todos, "brief": brief},
+        model,
+    )
 
 
 def test_apply_plan_todos_omits_capacity_without_scale() -> None:

@@ -17,6 +17,14 @@ export type ChatEvent =
   | { event: 'token'; data: { text: string } }
   | { event: 'thought'; data: { text: string; call_count?: number } }
   | {
+      event: 'facts'
+      data: {
+        source: 'validation'
+        title: string
+        coordinates: DebugCoordinateFact[]
+      }
+    }
+  | {
       event: 'trace'
       data: {
         name: string
@@ -96,6 +104,13 @@ export type DebugThoughtSegment = {
   text: string
 }
 
+export type DebugCoordinateFact = {
+  name: string
+  approved: { x: number; y: number }
+  actual: { x: number; y: number } | null
+  match: boolean
+}
+
 export type DebugLogEntry = {
   id: number
   elapsedMs: number
@@ -147,6 +162,52 @@ export function parseThoughtChunk(
   }
   const parsedCall = debugCount(rec.call_count ?? rec.callCount)
   return { text, callCount: parsedCall == null || parsedCall < 1 ? null : parsedCall }
+}
+
+export function parseCoordinateFacts(data: unknown): DebugCoordinateFact[] {
+  if (!data || typeof data !== 'object') {
+    return []
+  }
+  const coordinates = (data as { coordinates?: unknown }).coordinates
+  if (!Array.isArray(coordinates)) {
+    return []
+  }
+  return coordinates.flatMap((value) => {
+    if (!value || typeof value !== 'object') {
+      return []
+    }
+    const rec = value as Record<string, unknown>
+    const name = typeof rec.name === 'string' ? rec.name.trim() : ''
+    const approved = coordinatePair(rec.approved)
+    const actual = rec.actual == null ? null : coordinatePair(rec.actual)
+    if (!name || !approved || (rec.actual != null && !actual)) {
+      return []
+    }
+    return [
+      {
+        name,
+        approved,
+        actual,
+        match: rec.match === true,
+      },
+    ]
+  })
+}
+
+function coordinatePair(value: unknown): { x: number; y: number } | null {
+  if (!value || typeof value !== 'object') {
+    return null
+  }
+  const rec = value as { x?: unknown; y?: unknown }
+  if (
+    typeof rec.x !== 'number' ||
+    !Number.isFinite(rec.x) ||
+    typeof rec.y !== 'number' ||
+    !Number.isFinite(rec.y)
+  ) {
+    return null
+  }
+  return { x: rec.x, y: rec.y }
 }
 
 export function parseTrace(data: unknown): TraceSpan | null {

@@ -1,11 +1,17 @@
 import asyncio
 from pathlib import Path
 
-from app.diagram import add_item, connect, empty_model, ensure_trust_zones
+from app.diagram import (
+    add_item,
+    add_rectangle,
+    connect,
+    empty_model,
+    ensure_trust_zones,
+)
 from app.graph import after_qa
 from app.nodes.common import constraint_ban
 from app.nodes.qa import qa_node
-from app.nodes.observe import validate_architecture_contract
+from app.nodes.observe import approved_coordinate_facts, validate_architecture_contract
 from app.nodes.replan import replan_node
 from app.state import MAX_CYCLES, BoardState, Todo
 
@@ -211,6 +217,75 @@ def test_architecture_contract_accepts_a_reconciled_plan() -> None:
     ) == []
 
 
+def test_architecture_contract_rejects_overlapping_trust_zone_geometry() -> None:
+    model = _sound_architecture()
+    model, _ = add_rectangle(model, -8, -4, 8, 4, label="Public edge")
+    model, _ = add_rectangle(model, -8, -4, 8, 4, label="Application")
+    todos = [
+        {"id": str(index), "title": f"Add {name} at {index * 6},0", "status": "done"}
+        for index, name in enumerate(["CloudFront", "ALB", "ECS Fargate", "RDS"])
+    ]
+
+    issues = validate_architecture_contract(
+        model,
+        todos,
+        brief={"zones": ["Public edge", "Application"]},
+    )
+
+    assert "trust zone rectangles overlap" in issues
+    assert "trust zone labels overlap" in issues
+
+
+def test_architecture_contract_accepts_custom_zone_labels() -> None:
+    model = ensure_trust_zones(_sound_architecture(), ["Ingress", "Operations"])
+    todos = [
+        {"id": str(index), "title": f"Add {name} at {index * 6},0", "status": "done"}
+        for index, name in enumerate(["CloudFront", "ALB", "ECS Fargate", "RDS"])
+    ]
+
+    assert validate_architecture_contract(
+        model, todos, brief={"zones": ["Ingress", "Operations"]}
+    ) == []
+
+
+def test_authoritative_coordinate_facts_only_call_exact_coordinates_a_match() -> None:
+    model = empty_model()
+    model, _ = add_item(model, "Lambda", "server", "worker", 3.4, 0)
+    model["views"][0]["items"][0]["tile"]["x"] = 3.4
+
+    facts = approved_coordinate_facts(
+        model, [{"id": "1", "title": "Add Lambda at 3,0", "status": "done"}]
+    )
+
+    assert facts == [
+        {
+            "name": "Lambda",
+            "approved": {"x": 3.0, "y": 0.0},
+            "actual": {"x": 3.4, "y": 0.0},
+            "match": False,
+        }
+    ]
+
+
+def test_authoritative_coordinate_facts_reject_ambiguous_partial_names() -> None:
+    model = empty_model()
+    model, _ = add_item(model, "Lambda Worker", "server", "worker", 0, 0)
+    model, _ = add_item(model, "Lambda Proxy", "server", "proxy", 6, 0)
+
+    facts = approved_coordinate_facts(
+        model, [{"id": "1", "title": "Add Lambda at 3,0", "status": "done"}]
+    )
+
+    assert facts == [
+        {
+            "name": "Lambda",
+            "approved": {"x": 3.0, "y": 0.0},
+            "actual": None,
+            "match": False,
+        }
+    ]
+
+
 def test_qa_keeps_deterministic_contract_issues_when_model_says_ok(monkeypatch) -> None:
     events: list[dict] = []
 
@@ -252,6 +327,7 @@ def test_qa_prompt_uses_the_preflighted_plan_instead_of_earlier_coordinates(
     monkeypatch,
 ) -> None:
     captured: dict[str, str] = {}
+    events: list[dict] = []
 
     class FakeModel:
         async def ainvoke(self, messages: object) -> object:
@@ -262,7 +338,7 @@ def test_qa_prompt_uses_the_preflighted_plan_instead_of_earlier_coordinates(
     model, _ = add_item(model, "Lambda", "server", "worker", 3, 0)
     monkeypatch.setattr("app.nodes.qa.make_chat_model", lambda: FakeModel())
     monkeypatch.setattr("app.nodes.qa.emit_phase", lambda *_a, **_k: None)
-    monkeypatch.setattr("app.nodes.qa.emit", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.qa.emit", events.append)
 
     result = asyncio.run(
         qa_node(
@@ -282,6 +358,20 @@ def test_qa_prompt_uses_the_preflighted_plan_instead_of_earlier_coordinates(
     assert "Approved plan is canonical" in captured["system"]
     assert "Add Lambda at 3,0" in captured["system"]
     assert "Do not flag earlier coordinate wording" in captured["system"]
+    assert "Lambda: approved 3,0; actual 3,0; exact match" in captured["system"]
+    assert {
+        "event": "facts",
+        "source": "validation",
+        "title": "Authoritative coordinates",
+        "coordinates": [
+            {
+                "name": "Lambda",
+                "approved": {"x": 3.0, "y": 0.0},
+                "actual": {"x": 3.0, "y": 0.0},
+                "match": True,
+            }
+        ],
+    } in events
 
 
 def test_qa_drops_optional_extras_when_heuristic_is_clean(monkeypatch) -> None:

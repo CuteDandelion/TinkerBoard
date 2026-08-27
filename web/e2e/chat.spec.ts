@@ -1333,7 +1333,25 @@ test('inspector is hidden until opened and shows context thought and trace', asy
         },
         {
           event: 'thought',
-          data: { text: 'Verifying coordinates and connectors.', call_count: 2 },
+          data: {
+            text: 'Verifying coordinates: Lambda 3,0 corresponds to 2,0.',
+            call_count: 2,
+          },
+        },
+        {
+          event: 'facts',
+          data: {
+            source: 'validation',
+            title: 'Authoritative coordinates',
+            coordinates: [
+              {
+                name: 'Lambda',
+                approved: { x: 3, y: 0 },
+                actual: { x: 3, y: 0 },
+                match: true,
+              },
+            ],
+          },
         },
         {
           event: 'trace',
@@ -1413,6 +1431,19 @@ test('inspector is hidden until opened and shows context thought and trace', asy
   await expect(page.getByText('Hello from the board.')).toBeVisible()
   await expect(page.locator('.chat-assistant')).not.toContainText('Considering the board.')
   await expect(page.locator('[data-inspector-thought]')).toContainText('Considering the board.')
+  await expect(page.locator('[data-inspector-thought]')).toContainText(
+    'Unverified model reasoning',
+  )
+  await expect(page.locator('[data-inspector-thought]')).toContainText(
+    'Lambda 3,0 corresponds to 2,0.',
+  )
+  const coordinateFacts = page.locator('[data-inspector-coordinate-facts]')
+  await expect(coordinateFacts).toContainText('Authoritative coordinates')
+  await expect(coordinateFacts).toContainText('Lambda')
+  await expect(coordinateFacts).toContainText('Approved 3,0')
+  await expect(coordinateFacts).toContainText('Actual 3,0')
+  await expect(coordinateFacts).toContainText('Exact match')
+  await expect(coordinateFacts).not.toContainText('2,0')
   await expect(page.locator('[data-thought-call="Model call 1"]')).toBeVisible()
   await expect(page.locator('[data-thought-call="Model call 2"]')).toBeVisible()
   await page.getByRole('searchbox', { name: 'Filter thought' }).fill('Verifying coordinates')
@@ -1456,7 +1487,9 @@ test('inspector is hidden until opened and shows context thought and trace', asy
   await expect(page.locator('[data-debug-log-source="phase"]')).toContainText(
     'finish — Writing a reply [redacted]',
   )
-  await expect(page.locator('[data-debug-log-source="tool"]')).toContainText(
+  await expect(
+    page.locator('[data-debug-log-source="tool"][data-debug-log-level="info"]'),
+  ).toContainText(
     'Searching the web',
   )
   await expect(
