@@ -1,0 +1,76 @@
+"""Architecture QA critic vs the user request. No tools."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+
+from app import diagram as diagram_ops
+from app.llm import log_go_error, make_chat_model, timeout_s
+from app.nodes.common import (
+    emit_phase,
+    emit_reasoning,
+    extract_json,
+    go_messages,
+    last_user_text,
+    message_text,
+)
+from app.nodes.observe import is_repairable_issue, validate_diagram
+from app.state import BoardState
+
+_log = logging.getLogger("tinkerboard.graph")
+
+QA_PROMPT = """\
+You are TinkerBoard's architecture critic. Do not call tools. Do not edit the board.
+
+Check the board against the user request. Flag missing requested tiers, no connectors when asked, stacked tiles, unnamed items.
+If edge / app / data are present, connected, and spaced, ok is true.
+Do not flag extra AWS services (WAF, IAM, CloudWatch, CI/CD, NAT, VPC extras) unless the user asked for them.
+Reply with JSON only:
+{"ok": true, "issues": []}
+or
+{"ok": false, "issues": ["API is not connected to Postgres"]}
+"""
+
+
+async def qa_node(state: BoardState) -> dict:
+    emit_phase("qa", "Reviewing the board")
+    diagram = state.get("diagram") or {}
+    user = last_user_text(state.get("messages") or [])
+    heuristic = validate_diagram(diagram, list(state.get("todos") or []), user)
+    issues: list[str] = list(heuristic)
+    compact = json.dumps(
+        diagram_ops.to_compact(diagram),
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    try:
+        model = make_chat_model()
+        response = await asyncio.wait_for(
+            model.ainvoke(
+                [
+                    {
+                        "role": "system",
+                        "content": (
+                            f"{QA_PROMPT}\nUser request: {user}\n"
+                            f"Observation: {state.get('observation') or '(none)'}\nBoard: {compact}"
+                        ),
+                    },
+                    *go_messages(state.get("messages") or []),
+                ]
+            ),
+            timeout=timeout_s(),
+        )
+        emit_reasoning(response)
+        payload = extract_json(message_text(response))
+        if isinstance(payload, dict):
+            extra = payload.get("issues") or []
+            if isinstance(extra, list):
+                for item in extra:
+                    text = str(item).strip()
+                    if text and text not in issues and is_repairable_issue(text):
+                        issues.append(text)
+    except Exception as exc:
+        log_go_error(_log, exc, where="qa")
+    return {"qa": {"ok": not issues, "issues": issues}}

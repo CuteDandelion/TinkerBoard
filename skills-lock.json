@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "skills": {
+    "deepeval": {
+      "source": "confident-ai/deepeval",
+      "sourceType": "github",
+      "skillPath": "skills/deepeval/SKILL.md",
+      "computedHash": "1513200bf41565e1bf84146882166bfb772d96887b0733f320eae5aa86443748"
+    },
+    "deepeval-otel": {
+      "source": "confident-ai/deepeval",
+      "sourceType": "github",
+      "skillPath": "skills/deepeval-otel/SKILL.md",
+      "computedHash": "3f0e5184662d8617b860aa17ce87b8844b93d6e6d98c07fcb911ddb5b4006a23"
+    },
+    "deepeval-tracing": {
+      "source": "confident-ai/deepeval",
+      "sourceType": "github",
+      "skillPath": "skills/deepeval-tracing/SKILL.md",
+      "computedHash": "16efcdf71141d893c6470ff0b0deed66cf5b7cf9f692965298457d42923efeef"
+    }
+  }
+}

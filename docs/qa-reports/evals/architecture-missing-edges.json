@@ -1,0 +1,49 @@
+{
+  "id": "architecture-missing-edges",
+  "prompt": "I'd like to build a photo-sharing app for about 50k users. What's the best architecture, and how should I set it up and deploy on AWS?",
+  "slice": "architecture",
+  "expected_items": [
+    "CloudFront",
+    "S3",
+    "ALB",
+    "ECS Web",
+    "ECS API",
+    "RDS",
+    "ElastiCache",
+    "API Gateway",
+    "Lambda",
+    "DynamoDB",
+    "WAF"
+  ],
+  "expected_connectors": [
+    ["CloudFront", "ALB"],
+    ["ALB", "ECS Web"],
+    ["ECS API", "RDS"]
+  ],
+  "min_rectangles": 2,
+  "expected_tools": ["add_item", "connect", "add_rectangle"],
+  "todos": [
+    "Add CloudFront at -8,4",
+    "Add ALB at -4,4"
+  ],
+  "predicted": {
+    "items": [
+      "CloudFront",
+      "S3",
+      "ALB",
+      "ECS Web",
+      "ECS API",
+      "RDS",
+      "ElastiCache",
+      "API Gateway",
+      "Lambda",
+      "DynamoDB",
+      "WAF"
+    ],
+    "connectors": [["CloudFront", "ALB"]],
+    "rectangles": 3,
+    "tools": ["replace_diagram"],
+    "chips": ["replaced diagram · 11 items"],
+    "spoken": "CloudFront sits at the edge, ALB and RDS keep ops and scale in check."
+  }
+}

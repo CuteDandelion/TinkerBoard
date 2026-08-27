@@ -1,0 +1,18 @@
+{
+  "id": "hello",
+  "prompt": "hello",
+  "slice": "hello",
+  "expected_items": [],
+  "expected_connectors": [],
+  "min_rectangles": 0,
+  "expected_tools": [],
+  "todos": [],
+  "predicted": {
+    "items": [],
+    "connectors": [],
+    "rectangles": 0,
+    "tools": [],
+    "chips": ["Writing a short reply"],
+    "spoken": "Hello — I can help you sketch a board when you are ready."
+  }
+}

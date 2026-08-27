@@ -1,0 +1,165 @@
+{
+  "prompt": "Add a web app, an API, and Postgres, connected.",
+  "slice": "surgical",
+  "phases": [
+    {
+      "phase": "plan",
+      "summary": "Drafting board edits"
+    },
+    {
+      "phase": "execute",
+      "summary": "Adding Web App"
+    },
+    {
+      "phase": "execute",
+      "summary": "Looking up icons"
+    },
+    {
+      "phase": "execute",
+      "summary": "Looking up icons"
+    },
+    {
+      "phase": "execute",
+      "summary": "added Web App \u00b7 -4,0"
+    },
+    {
+      "phase": "execute",
+      "summary": "added API \u00b7 0,0"
+    },
+    {
+      "phase": "execute",
+      "summary": "added Postgres \u00b7 4,0"
+    },
+    {
+      "phase": "execute",
+      "summary": "connected Web App to API"
+    },
+    {
+      "phase": "execute",
+      "summary": "connected API to Postgres"
+    },
+    {
+      "phase": "observe",
+      "summary": "Matching the board to the plan"
+    },
+    {
+      "phase": "qa",
+      "summary": "Reviewing the architecture"
+    },
+    {
+      "phase": "finish",
+      "summary": "Writing a short reply"
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_icons",
+      "summary": "found 2 icons"
+    },
+    {
+      "name": "search_icons",
+      "summary": "found 3 icons"
+    },
+    {
+      "name": "add_item",
+      "summary": "added Web App \u00b7 -4.0,0.0"
+    },
+    {
+      "name": "add_item",
+      "summary": "added API \u00b7 0.0,0.0"
+    },
+    {
+      "name": "add_item",
+      "summary": "added Postgres \u00b7 4.0,0.0"
+    },
+    {
+      "name": "connect",
+      "summary": "connected Web App to API"
+    },
+    {
+      "name": "connect",
+      "summary": "connected API to Postgres"
+    }
+  ],
+  "diagrams": [
+    {
+      "items": 1,
+      "connectors": 0,
+      "rectangles": 0,
+      "names": [
+        "Web App"
+      ]
+    },
+    {
+      "items": 2,
+      "connectors": 0,
+      "rectangles": 0,
+      "names": [
+        "Web App",
+        "API"
+      ]
+    },
+    {
+      "items": 3,
+      "connectors": 0,
+      "rectangles": 0,
+      "names": [
+        "Web App",
+        "API",
+        "Postgres"
+      ]
+    },
+    {
+      "items": 3,
+      "connectors": 1,
+      "rectangles": 0,
+      "names": [
+        "Web App",
+        "API",
+        "Postgres"
+      ]
+    },
+    {
+      "items": 3,
+      "connectors": 2,
+      "rectangles": 0,
+      "names": [
+        "Web App",
+        "API",
+        "Postgres"
+      ]
+    },
+    {
+      "items": 3,
+      "connectors": 2,
+      "rectangles": 0,
+      "names": [
+        "Web App",
+        "API",
+        "Postgres"
+      ]
+    }
+  ],
+  "gates": {
+    "H_placing_two": [],
+    "H_execute_summaries": [
+      "Adding Web App",
+      "Looking up icons",
+      "Looking up icons",
+      "added Web App \u00b7 -4,0",
+      "added API \u00b7 0,0",
+      "added Postgres \u00b7 4,0",
+      "connected Web App to API",
+      "connected API to Postgres"
+    ],
+    "I_increasing_diagrams": 4,
+    "I_diagram_count": 6,
+    "mutating_tools": [
+      "add_item",
+      "add_item",
+      "add_item",
+      "connect",
+      "connect"
+    ]
+  }
+}

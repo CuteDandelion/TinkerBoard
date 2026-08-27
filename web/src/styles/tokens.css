@@ -1,0 +1,38 @@
+:root {
+  --paper: #f6f7f9;
+  --paper-raised: #ffffff;
+  --ink: #1a1d21;
+  --ink-soft: #5e6570;
+  --line: #e3e6eb;
+  --line-strong: #c5cad3;
+  --chlorite: #2c6a64;
+  --chlorite-soft: #e6f2f0;
+  --danger: #b42318;
+  --danger-soft: #fcecec;
+
+  --ink-hover: rgb(26 29 33 / 6%);
+
+  --font-display: "Syne", sans-serif;
+  --font-ui: "Source Sans 3", sans-serif;
+  --font-mono: "IBM Plex Mono", monospace;
+
+  --space: 4px;
+  --radius: 6px;
+  --topbar-height: 48px;
+  --chat-width: 300px;
+  --chat-rail: 48px;
+  --inspector-width: 280px;
+  --inspector-rail: 48px;
+  --motion: 120ms;
+
+  --text-display: 15px;
+  --text-ui: 14px;
+  --text-label: 11px;
+  --text-mono: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion: 0ms;
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "id": "surgical-web-api-postgres",
+  "prompt": "Add a web app, an API, and Postgres, connected.",
+  "slice": "surgical",
+  "expected_items": ["Web App", "API", "Postgres"],
+  "expected_connectors": [
+    ["Web App", "API"],
+    ["API", "Postgres"]
+  ],
+  "min_rectangles": 0,
+  "expected_tools": ["add_item", "connect"],
+  "todos": [
+    "Add Web App at -4,0",
+    "Add API at 0,0",
+    "Add Postgres at 6,0",
+    "Connect Web App to API",
+    "Connect API to Postgres"
+  ],
+  "predicted": {
+    "items": ["Web App", "API", "Postgres"],
+    "connectors": [
+      ["Web App", "API"],
+      ["API", "Postgres"]
+    ],
+    "rectangles": 0,
+    "tools": [
+      "search_icons",
+      "add_item",
+      "add_item",
+      "add_item",
+      "connect",
+      "connect"
+    ],
+    "chips": [
+      "Adding Web App",
+      "Looking up icons",
+      "added Web App · -4,0",
+      "added API · 0,0",
+      "added Postgres · 6,0",
+      "connected Web App to API",
+      "connected API to Postgres"
+    ],
+    "spoken": "Added a Web App, an API, and Postgres so the app can persist data with low latency."
+  }
+}

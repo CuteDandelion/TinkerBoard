@@ -1,0 +1,592 @@
+[
+  {
+    "name": "arch-helsinki-vet",
+    "input": "Hi \u2014 Maija here, practice manager at El\u00e4inklinikka T\u00f6\u00f6l\u00f6 in Helsinki. We run about 14 soft-tissue surgeries a week and the surgeons (Dr. Korhonen and Dr. Sami Laine) record 4K on a Sony FX6. GDPR says we keep those recordings 7 years. Right now everything dumps into a Dropbox Business folder Korhonen made in 2019 and nobody has rotated the password. Twelve staff, two of them only Saturday.\n\nWe already have an on-prem PACS \u2014 dusty OsiriX in the cupboard behind reception \u2014 and Sami refuses to let images leave the building except for the overnight cloud backup. One cloud is fine, we dont really mind which, but we will not run Kubernetes and we will not hire a platform person. When Starlink blips (it does, maybe 8 minutes, usually around 16:00 when the weather is ugly over Lauttasaari) the two Brother printers on the LAN die and we cant print discharge sheets. The reception iPad also loses the next patient ticket.\n\nBudget is municipal-adjacent so keep it boring. Identity can stay on whatever is cheapest \u2014 we already use Google Workspace for email. Peak is maybe 40 concurrent staff+clients in the portal on Saturday mornings. Please sketch something we could actually run. Keep the PACS on-prem. Cloud for the 4K archive and the appointment portal. If printers die during an outage the staff still need a local queue. Don't invent a fourth design card. Please don't suggest EKS.",
+    "context": [
+      "slice=architecture",
+      "gate=three-design-or-preview",
+      "mutated=False",
+      "placement=on-prem+eu-cloud",
+      "scale=40 concurrent / 4K surgery video 7 years",
+      "min_rectangles=2",
+      "expects_choices=True",
+      "dump=l1-cards.json / l2-preview.json / l3-drawn.json / live-helsinki.json"
+    ],
+    "additional_metadata": {
+      "id": "arch-helsinki-vet",
+      "slice": "architecture",
+      "dump": "l1-cards.json / l2-preview.json / l3-drawn.json / live-helsinki.json",
+      "placement": "on-prem+eu-cloud",
+      "scale": "40 concurrent / 4K surgery video 7 years",
+      "min_rectangles": 2,
+      "expects_choices": true,
+      "gate": "three-design-or-preview",
+      "mutated": false,
+      "live_gate_first": "plan-confirm",
+      "live_gate_after_revise": "three-design",
+      "no_kubernetes": true,
+      "fourth_card": false,
+      "description_specificity": "role+config; no lazy 'handles this architecture's \u2026 workload'"
+    }
+  },
+  {
+    "name": "arch-cycling-federation",
+    "input": "This is Aino from the Suomen Amat\u00f6\u00f6ripy\u00f6r\u00e4ilyliitto. We run about 200 road races a year from May through September. Commissaires sitting in cars in tunnels texting SMS splits because LTE dies under the hills around Jyv\u00e4skyl\u00e4. Public heatmaps of the peloton, live GC, volunteers on iPads at feed zones. We must still print start lists if LTE dies \u2014 the printer in the race HQ tent is a battered HP LaserJet on a local LAN.\n\nWe have maybe 40 volunteers per event, 8 commissaires, and the public site spikes to ~12,000 concurrent around Kuorma-ajon SM. Budget is federation-poor. No Kubernetes. Mixed: timing boxes are on-prem in a Pelican case, the public site can live in a cheap EU cloud. Teemu (the timing guy) typed Postgers in the last ticket, he meant Postgres. Please sketch something we can actually run with volunteers, not a platform team.",
+    "context": [
+      "slice=architecture",
+      "gate=three-design",
+      "mutated=False",
+      "placement=on-prem+eu-cloud",
+      "scale=12000 concurrent public / 200 races/year",
+      "min_rectangles=2",
+      "expects_choices=True",
+      "dump=v-cycling-cards.json"
+    ],
+    "additional_metadata": {
+      "id": "arch-cycling-federation",
+      "slice": "architecture",
+      "dump": "v-cycling-cards.json",
+      "placement": "on-prem+eu-cloud",
+      "scale": "12000 concurrent public / 200 races/year",
+      "min_rectangles": 2,
+      "expects_choices": true,
+      "gate": "three-design",
+      "mutated": false,
+      "fourth_card": false,
+      "live_titles": [
+        "Single VM in the datacenter",
+        "HA pair of VMs",
+        "Bare-metal app plus Postgres"
+      ]
+    }
+  },
+  {
+    "name": "arch-azure-clinica",
+    "input": "Hi, I'm Luis from Clinica Santa Marta in Valencia. We already live on Azure because hospital IT federates Entra ID and that is not optional. We need a patient-messaging bus for ~3,200 monthly outpatient visits, bilingual ES/CA, retention 10 years. They typed Postgers in the ticket again. No Kubernetes, no AWS just this once. Please sketch three Azure-shaped designs we could actually run. Don't invent a fourth card.",
+    "context": [
+      "slice=architecture",
+      "gate=three-design",
+      "mutated=False",
+      "placement=azure",
+      "scale=3200 monthly outpatient visits",
+      "min_rectangles=2",
+      "expects_choices=True",
+      "dump=v-azure-cards.json",
+      "forbidden_icon_prefixes=aws-,gcp-"
+    ],
+    "additional_metadata": {
+      "id": "arch-azure-clinica",
+      "slice": "architecture",
+      "dump": "v-azure-cards.json",
+      "placement": "azure",
+      "scale": "3200 monthly outpatient visits",
+      "min_rectangles": 2,
+      "expects_choices": true,
+      "gate": "three-design",
+      "mutated": false,
+      "fourth_card": false,
+      "forbidden_icon_prefixes": [
+        "aws-",
+        "gcp-"
+      ],
+      "live_chip": "Drafting three Azure designs"
+    }
+  },
+  {
+    "name": "arch-accra-radio",
+    "input": "Kwame here from Community Radio Ada in Accra. Two staff, me and Abena. We mix live afternoon drive (maybe 80 listeners on FM plus a shaky Icecast stream on a leftover Hetzner VPS) and we want an archive of shows going back at least 3 years so the university kids can clip interviews. Cheap is the only budget \u2014 generator diesel already eats it. Grid dies 4-6pm some days so the whole stack must survive a generator cutover without a cloud round-trip for the live mix.\n\nAbena still uses a Zoom H5 USB recorder and dumps WAVs into a folder called shows_final_NEW. We cannot run Kubernetes and we will not hire anyone. One cheap cloud for the archive+stream is fine; the live mixer PC stays in the studio. Then please suggest another architecture that is even cheaper. Don't invent a fourth design card.",
+    "context": [
+      "slice=architecture",
+      "gate=three-design",
+      "mutated=False",
+      "placement=cheap-cloud+studio-on-prem",
+      "scale=80 FM listeners",
+      "min_rectangles=2",
+      "expects_choices=True",
+      "dump=v-accra-cards.json / live-accra.json"
+    ],
+    "additional_metadata": {
+      "id": "arch-accra-radio",
+      "slice": "architecture",
+      "dump": "v-accra-cards.json / live-accra.json",
+      "placement": "cheap-cloud+studio-on-prem",
+      "scale": "80 FM listeners",
+      "min_rectangles": 2,
+      "expects_choices": true,
+      "gate": "three-design",
+      "mutated": false,
+      "no_kubernetes": true,
+      "live_gate": "plan-confirm-misroute",
+      "live_todos_include": [
+        "CloudFront",
+        "EKS"
+      ],
+      "note": "Live skip: empty architecture letter hit Confirm with CloudFront+EKS despite no k8s."
+    }
+  },
+  {
+    "name": "arch-dark-kitchen",
+    "input": "I'm Priya, ops at Wok & Go \u2014 three dark kitchens (Hackney, Manchester, Glasgow). The iPad at the pass keeps losing the Star Micronics ticket printer when Starlink drops. Last Tuesday we had an 8-minute outage in the middle of a 420 ticket/hour Friday-rush leftover (yes Tuesday, the numbers are from Friday, I'm tired). They hate Kubernetes. The printers hang off USB-through-a-dongle on each iPad.\n\nWe need tickets to keep flowing through an 8-minute Starlink outage: a local queue at the pass, replay when the link comes back, cloud for the order router is fine. No platform person. Peak ~140 tickets/hour per site, three cities. Sketch something we can actually run. Don't hire an SRE in the diagram.",
+    "context": [
+      "slice=architecture",
+      "gate=three-design",
+      "mutated=False",
+      "placement=local-queue+cloud-router",
+      "scale=140 tickets/hour per site, 8-min Starlink outage",
+      "min_rectangles=2",
+      "expects_choices=True",
+      "dump=v-dark-kitchen-cards.json / live-dark-kitchen.json"
+    ],
+    "additional_metadata": {
+      "id": "arch-dark-kitchen",
+      "slice": "architecture",
+      "dump": "v-dark-kitchen-cards.json / live-dark-kitchen.json",
+      "placement": "local-queue+cloud-router",
+      "scale": "140 tickets/hour per site, 8-min Starlink outage",
+      "min_rectangles": 2,
+      "expects_choices": true,
+      "gate": "three-design",
+      "mutated": false,
+      "no_kubernetes": true,
+      "live_gate": "plan-confirm-misroute",
+      "live_todos_include": [
+        "CloudFront",
+        "EKS"
+      ]
+    }
+  },
+  {
+    "name": "surg-brother-lan-queue",
+    "input": "Please add a named print queue \u2014 call it Brother LAN queue \u2014 so the two Brother printers still get discharge sheets through an 8-minute Starlink outage. Keep every other box. Don't redraw the board.",
+    "context": [
+      "slice=surgical",
+      "gate=plan-confirm",
+      "mutated=True",
+      "placement=",
+      "scale=",
+      "min_rectangles=0",
+      "expects_choices=None",
+      "dump=l4-surgical-preview.json / l5-surgical-done.json"
+    ],
+    "additional_metadata": {
+      "id": "surg-brother-lan-queue",
+      "slice": "surgical",
+      "dump": "l4-surgical-preview.json / l5-surgical-done.json",
+      "seed": "helsinki-drawn",
+      "gate": "plan-confirm",
+      "mutated": true,
+      "replace_gate": false,
+      "three_design": false,
+      "keep_prior_ids": true,
+      "named_box": "Brother LAN queue",
+      "live_extra_generic_box": "Service",
+      "lookup_todos": true
+    }
+  },
+  {
+    "name": "surg-upload-jobs",
+    "input": "Please add a named queue \u2014 call it Upload jobs \u2014 in front of ECS Fargate only so 4K bursts don't stampede RDS. Keep every other box. Target about 400 RPS for fifteen minutes at 8am Eastern, then it falls off. Don't redraw the board.",
+    "context": [
+      "slice=surgical",
+      "gate=plan-confirm",
+      "mutated=True",
+      "placement=",
+      "scale=",
+      "min_rectangles=0",
+      "expects_choices=None",
+      "dump=browser-surg-revise.json / browser-surg-done.json"
+    ],
+    "additional_metadata": {
+      "id": "surg-upload-jobs",
+      "slice": "surgical",
+      "dump": "browser-surg-revise.json / browser-surg-done.json",
+      "seed": "filled-ecs",
+      "gate": "plan-confirm",
+      "mutated": true,
+      "replace_gate": false,
+      "three_design": false,
+      "keep_prior_ids": true,
+      "named_box": "Upload jobs",
+      "lookup_todos": [
+        "Search icons for sqs queue"
+      ],
+      "description_specificity": "SQS queue ~400 RPS burst",
+      "expected_tools": [
+        "search_icons",
+        "add_item",
+        "connect"
+      ]
+    },
+    "expected_tools": [
+      {
+        "name": "search_icons"
+      },
+      {
+        "name": "add_item"
+      },
+      {
+        "name": "connect"
+      }
+    ]
+  },
+  {
+    "name": "chat-game-last-night",
+    "input": "thanks, I'll walk this to Sami after the afternoon surgeries. did you catch the game last night?",
+    "context": [
+      "slice=chitchat",
+      "gate=none",
+      "mutated=False",
+      "placement=",
+      "scale=",
+      "min_rectangles=0",
+      "expects_choices=None",
+      "dump=browser-l8-chitchat.json / l8-chitchat.json"
+    ],
+    "additional_metadata": {
+      "id": "chat-game-last-night",
+      "slice": "chitchat",
+      "dump": "browser-l8-chitchat.json / l8-chitchat.json",
+      "gate": "none",
+      "mutated": false,
+      "preview": false,
+      "replace_gate": false,
+      "chip": "Writing a reply",
+      "expected_tools": []
+    },
+    "expected_tools": []
+  },
+  {
+    "name": "wipe-helsinki",
+    "input": "Scrap this. The trust zones are wrong and the boxes are the wrong products. Start from a blank board. We need a clean replace, not a surgical tweak.",
+    "context": [
+      "slice=replace",
+      "gate=confirm-wipe",
+      "mutated=False",
+      "placement=",
+      "scale=",
+      "min_rectangles=0",
+      "expects_choices=None",
+      "dump=v-wipe.json"
+    ],
+    "additional_metadata": {
+      "id": "wipe-helsinki",
+      "slice": "replace",
+      "dump": "v-wipe.json",
+      "gate": "confirm-wipe",
+      "mutated": false,
+      "three_design_first": false,
+      "silent_wipe": false,
+      "expects_replace_gate": false,
+      "marks": [
+        "wipe"
+      ]
+    }
+  },
+  {
+    "name": "empty-suggest-another",
+    "input": "please suggest another architecture",
+    "context": [
+      "slice=architecture",
+      "gate=three-design",
+      "mutated=False",
+      "placement=",
+      "scale=",
+      "min_rectangles=0",
+      "expects_choices=True",
+      "dump=v-empty-suggest-another.json"
+    ],
+    "additional_metadata": {
+      "id": "empty-suggest-another",
+      "slice": "architecture",
+      "dump": "v-empty-suggest-another.json",
+      "placement": "",
+      "scale": "",
+      "min_rectangles": 0,
+      "expects_choices": true,
+      "gate": "three-design",
+      "mutated": false,
+      "fourth_card": false
+    }
+  },
+  {
+    "name": "arch-reykjavik-greenhouse",
+    "input": "Sigr\u00ed\u00f0ur here from Gr\u00e6nn Kassi, three hydroponic greenhouses outside Reykjav\u00edk (Selfoss, Hverager\u00f0i, and a leaky polytunnel in Mosfellsb\u00e6r). We run ~2,400 heads of lettuce a week plus basil that hates the 4\u00b0C nights. Today every sensor dumps into a Google Sheet named 'TEMP_final_USE_THIS' that J\u00f3n made on a ferry. LoRaWAN gateways on the roof die when the wind hits 25 m/s, which is most Tuesdays.\n\nTwelve staff, two of them only harvest mornings. We already have on-prem PLCs \u2014 dusty Siemens in a broom closet \u2014 and we will not let irrigation setpoints leave the building except for an overnight cloud backup. One cheap EU cloud is fine. We will not run Kubernetes and we will not hire a platform person. When R\u00daV's mast takes a hit the two Zebra label printers on the packing LAN die and we can't tag crates. Peak is maybe 30 concurrent in the grower portal.\n\nPlease sketch something we could actually run. Keep the PLCs on-prem. Cloud for the 3-year sensor archive and the buyer portal. If printers die during an outage the packers still need a local queue. Don't invent a fourth design card. Please don't suggest EKS.",
+    "context": [
+      "slice=architecture",
+      "gate=three-design",
+      "mutated=False",
+      "placement=on-prem+eu-cloud",
+      "scale=30 concurrent / 2400 heads a week",
+      "min_rectangles=2",
+      "expects_choices=True",
+      "dump=live-reykjavik-drawn.json / live-reykjavik.json"
+    ],
+    "additional_metadata": {
+      "id": "arch-reykjavik-greenhouse",
+      "slice": "architecture",
+      "dump": "live-reykjavik-drawn.json / live-reykjavik.json",
+      "placement": "on-prem+eu-cloud",
+      "scale": "30 concurrent / 2400 heads a week",
+      "min_rectangles": 2,
+      "expects_choices": true,
+      "gate": "three-design",
+      "mutated": false,
+      "no_kubernetes": true,
+      "fourth_card": false
+    }
+  },
+  {
+    "name": "arch-patagonia-glacier",
+    "input": "Hola, soy Mateo from Glaciar Sur in El Calafate. Two guides (me and Luc\u00eda) plus a seasonal intern. We take ~18 people a day onto Perito Moreno in summer, bookings come in over Starlink that drops for 12 minutes when the clouds sit on the ice. Right now Luc\u00eda texts the passenger list from a tunnel under the ridge because LTE dies, and we print manifests on a battered Epson in the hut if the link is gone.\n\nPublic site spikes to ~3,500 concurrent the week the park opens the south walkway. Payments are Mercado Pago plus cash in a biscuit tin. Mixed: the hut PC stays on-prem, the public site can live in a cheap LATAM cloud. No Kubernetes, we are two people and a diesel generator. They typed Postgers in the last ticket, they meant Postgres. Please sketch something we can actually run. Then if it's still too fancy, please suggest another architecture that is even cheaper. Don't invent a fourth card.",
+    "context": [
+      "slice=architecture",
+      "gate=three-design",
+      "mutated=False",
+      "placement=on-prem+latam-cloud",
+      "scale=3500 concurrent public / 18 people a day",
+      "min_rectangles=2",
+      "expects_choices=True",
+      "dump=live-patagonia.json"
+    ],
+    "additional_metadata": {
+      "id": "arch-patagonia-glacier",
+      "slice": "architecture",
+      "dump": "live-patagonia.json",
+      "placement": "on-prem+latam-cloud",
+      "scale": "3500 concurrent public / 18 people a day",
+      "min_rectangles": 2,
+      "expects_choices": true,
+      "gate": "three-design",
+      "mutated": false,
+      "no_kubernetes": true,
+      "fourth_card": false
+    }
+  },
+  {
+    "name": "arch-lagos-danfo",
+    "input": "Chinedu from the Yaba Danfo Cooperative \u2014 about 400 minibuses, cash plus MoMo, and a WhatsApp group that is currently the dispatch system. Conductors (Tunde and Blessing) SMS seat counts from under the Third Mainland Bridge where LTE is a rumour. We must still print waybills at the park if MTN dies. Peak ~900 concurrent around Idumota on Friday evening. Budget is cooperative-poor.\n\nNo Kubernetes. The park office has a generator that coughs for eight minutes at cutover. Identity can stay on whatever is cheapest \u2014 we already use Google accounts for the execs. Please sketch three designs we could actually run with volunteers, not a platform team. Don't hire an SRE in the diagram.",
+    "context": [
+      "slice=architecture",
+      "gate=three-design",
+      "mutated=False",
+      "placement=cheap-cloud+park-office",
+      "scale=900 concurrent Friday / 400 minibuses",
+      "min_rectangles=2",
+      "expects_choices=True",
+      "dump=live-lagos.json"
+    ],
+    "additional_metadata": {
+      "id": "arch-lagos-danfo",
+      "slice": "architecture",
+      "dump": "live-lagos.json",
+      "placement": "cheap-cloud+park-office",
+      "scale": "900 concurrent Friday / 400 minibuses",
+      "min_rectangles": 2,
+      "expects_choices": true,
+      "gate": "three-design",
+      "mutated": false,
+      "no_kubernetes": true,
+      "fourth_card": false
+    }
+  },
+  {
+    "name": "arch-nuuk-ice-pilot",
+    "input": "This is Aputsiaq at Mittarfik Nuuk ice-pilot dispatch. Twelve pilots, AIS feeds, and a VHF desk that still uses a paper log when the harbour microwave blips for about 12 minutes (it does, usually around 03:00 when the katabatic hits). We keep tracks 5 years under Greenlandic archive rules. Right now everything is a shared Dropbox that Nivi made in 2018.\n\nOn-prem radar PC stays in the tower. One Nordic cloud for the public ice chart is fine. We cannot run Kubernetes and we will not hire anyone. Peak maybe 80 concurrent when a cruise ship is in. Please sketch something boring we could actually run. Local print of the morning sheet must survive the microwave blip. Don't suggest EKS.",
+    "context": [
+      "slice=architecture",
+      "gate=three-design",
+      "mutated=False",
+      "placement=on-prem+nordic-cloud",
+      "scale=80 concurrent / 12-minute microwave blip",
+      "min_rectangles=2",
+      "expects_choices=True",
+      "dump=live-nuuk.json"
+    ],
+    "additional_metadata": {
+      "id": "arch-nuuk-ice-pilot",
+      "slice": "architecture",
+      "dump": "live-nuuk.json",
+      "placement": "on-prem+nordic-cloud",
+      "scale": "80 concurrent / 12-minute microwave blip",
+      "min_rectangles": 2,
+      "expects_choices": true,
+      "gate": "three-design",
+      "mutated": false,
+      "no_kubernetes": true,
+      "fourth_card": false
+    }
+  },
+  {
+    "name": "arch-chiang-mai-market",
+    "input": "Nok here \u2014 three night-market stalls in Chiang Mai (Sunday Walking Street, Wua Lai, and a pop-up in Nimman). iPads at the pass keep losing the Epson TM-T20 when the generator coughs. Last Saturday an 8-minute outage in the middle of 90 tickets/hour. They hate Kubernetes. Printers hang off USB-through-a-dongle on each iPad.\n\nWe need tickets to keep flowing through that outage: a local queue at the stall, replay when the link comes back, cloud for the order router is fine. Two family staff plus cousins on weekends. PromptPay QR and cash. Sketch something we can actually run. Don't hire an SRE. Typed Postgers again, they meant Postgres.",
+    "context": [
+      "slice=architecture",
+      "gate=three-design",
+      "mutated=False",
+      "placement=local-queue+cloud-router",
+      "scale=90 tickets/hour, 8-min generator outage",
+      "min_rectangles=2",
+      "expects_choices=True",
+      "dump=live-chiang-mai.json"
+    ],
+    "additional_metadata": {
+      "id": "arch-chiang-mai-market",
+      "slice": "architecture",
+      "dump": "live-chiang-mai.json",
+      "placement": "local-queue+cloud-router",
+      "scale": "90 tickets/hour, 8-min generator outage",
+      "min_rectangles": 2,
+      "expects_choices": true,
+      "gate": "three-design",
+      "mutated": false,
+      "no_kubernetes": true,
+      "fourth_card": false
+    }
+  },
+  {
+    "name": "arch-tallinn-choir",
+    "input": "Tere, I'm Liis from Kammerkoor Helin in Tallinn. Two volunteers (me and Arvo) digitising 80 years of choir WAVs from a cupboard of DATs. Cheap is the only budget \u2014 hall hire already eats it. Grid dies some winter afternoons so the ingest PC in the rehearsal room must keep tagging files without a cloud round-trip.\n\nArvo still uses a Zoom H6 and dumps WAVs into a folder called KONTSERDID_final_NEW. We cannot run Kubernetes. One cheap EU cloud for the public archive is fine; the ingest PC stays in the hall. Then please suggest another architecture that is even cheaper. Don't invent a fourth design card.",
+    "context": [
+      "slice=architecture",
+      "gate=three-design",
+      "mutated=False",
+      "placement=cheap-eu-cloud+hall-pc",
+      "scale=2 volunteers / 80-year WAV archive",
+      "min_rectangles=2",
+      "expects_choices=True",
+      "dump=live-tallinn.json"
+    ],
+    "additional_metadata": {
+      "id": "arch-tallinn-choir",
+      "slice": "architecture",
+      "dump": "live-tallinn.json",
+      "placement": "cheap-eu-cloud+hall-pc",
+      "scale": "2 volunteers / 80-year WAV archive",
+      "min_rectangles": 2,
+      "expects_choices": true,
+      "gate": "three-design",
+      "mutated": false,
+      "no_kubernetes": true,
+      "fourth_card": false
+    }
+  },
+  {
+    "name": "arch-oaxaca-mezcal",
+    "input": "Hi \u2014 this is Luz from Cooperativa Mezcal Viento de Santiago in Oaxaca. We run four copper stills (the 350L one is named after Do\u00f1a Eulalia) and we have to keep NOM label proofs plus batch humidity logs for 8 years because SAT will actually show up. Right now those PDFs live in a WhatsApp group called etiquetas FINAL2 and a dusty Synology under the stillhouse stairs. Twelve people on the floor, three of them only for fiesta weeks. Peak is maybe 35 concurrent on the portal when a US importer is placing a Palenque order.\n\nThe stillhouse LAN dies whenever Starlink blips (6\u20139 minutes around 17:00). The two Brother QL-820NWB label printers hang and we cannot print NOM stickers. We will not run Kubernetes. Keep the humidity sensors and the Synology on-prem. One cheap cloud for the importer portal and the 8-year PDF archive. Don't invent a fourth design card. Please don't suggest EKS. Sketch something we could actually run.",
+    "context": [
+      "slice=architecture",
+      "gate=three-design",
+      "mutated=False",
+      "placement=on-prem+cheap-cloud",
+      "scale=35 concurrent / 8-year NOM PDFs",
+      "min_rectangles=2",
+      "expects_choices=True",
+      "dump=docs/qa-reports/trust-break/patch/l1-cards.json"
+    ],
+    "additional_metadata": {
+      "id": "arch-oaxaca-mezcal",
+      "slice": "architecture",
+      "dump": "docs/qa-reports/trust-break/patch/l1-cards.json",
+      "placement": "on-prem+cheap-cloud",
+      "scale": "35 concurrent / 8-year NOM PDFs",
+      "min_rectangles": 2,
+      "expects_choices": true,
+      "gate": "three-design",
+      "mutated": false,
+      "no_kubernetes": true,
+      "fourth_card": false,
+      "description_specificity": "role+config; 35 concurrent not 4k users"
+    }
+  },
+  {
+    "name": "arch-ulaanbaatar-cashmere",
+    "input": "This is Bat from Nomadic Cashmere LLC in Ulaanbaatar. Two staff in winter, me and Oyunaa. We tag bales in a warehouse that hits -35C and the RFID guns drop when the diesel generator cutover takes 40 seconds. We need an archive of lot photos going back 6 years. Cheap is the only budget. Grid dies 4-7pm some days so lot photos cannot require a cloud round-trip while we are tagging.\n\nOyunaa dumps JPGs into bales_final_NEW on a ThinkPad that lives in a sleeping bag. We cannot run Kubernetes. One cheap cloud for the buyer portal is fine; the RFID station stays in the warehouse. Then please suggest another architecture that is even cheaper. Don't invent a fourth design card.",
+    "context": [
+      "slice=architecture",
+      "gate=three-design",
+      "mutated=False",
+      "placement=warehouse-on-prem+cheap-cloud",
+      "scale=2 staff / -35C / generator cutover 40s",
+      "min_rectangles=2",
+      "expects_choices=True",
+      "dump=docs/qa-reports/trust-break/patch/v-accra-cards.json"
+    ],
+    "additional_metadata": {
+      "id": "arch-ulaanbaatar-cashmere",
+      "slice": "architecture",
+      "dump": "docs/qa-reports/trust-break/patch/v-accra-cards.json",
+      "placement": "warehouse-on-prem+cheap-cloud",
+      "scale": "2 staff / -35C / generator cutover 40s",
+      "min_rectangles": 2,
+      "expects_choices": true,
+      "gate": "three-design",
+      "mutated": false,
+      "no_kubernetes": true,
+      "fourth_card": false
+    }
+  },
+  {
+    "name": "arch-hobart-resupply",
+    "input": "I'm Wren, cargo officer on the resupply vessel Aurora Australis out of Hobart. Ninety-day voyage to Mawson, Iridium when it feels like it, and the paper cargo lists in the hold office are still the source of truth if satcom dies. Last Tuesday we had a 12-minute Iridium outage in the middle of a 90-line pallet restow. They hate Kubernetes. The Zebra ZT411 hangs off USB on a Panasonic Toughbook.\n\nWe need cargo tickets to keep flowing through a 12-minute satcom outage: a local queue in the hold office, replay when the link comes back, cloud for the Hobart planner is fine. Peak ~90 lines/hour during restow. Sketch something we can actually run. Don't hire an SRE in the diagram.",
+    "context": [
+      "slice=architecture",
+      "gate=three-design",
+      "mutated=False",
+      "placement=hold-office-queue+hobart-cloud",
+      "scale=90 lines/hour / 12-min Iridium outage",
+      "min_rectangles=2",
+      "expects_choices=True",
+      "dump=docs/qa-reports/trust-break/patch/v-dark-kitchen-cards.json"
+    ],
+    "additional_metadata": {
+      "id": "arch-hobart-resupply",
+      "slice": "architecture",
+      "dump": "docs/qa-reports/trust-break/patch/v-dark-kitchen-cards.json",
+      "placement": "hold-office-queue+hobart-cloud",
+      "scale": "90 lines/hour / 12-min Iridium outage",
+      "min_rectangles": 2,
+      "expects_choices": true,
+      "gate": "three-design",
+      "mutated": false,
+      "no_kubernetes": true,
+      "fourth_card": false
+    }
+  },
+  {
+    "name": "surg-nom-label-queue",
+    "input": "Please add a named print queue \u2014 call it NOM label queue \u2014 so the two Brother QL-820NWB printers still get stickers through a 9-minute Starlink outage. Keep every other box. Don't redraw the board.",
+    "context": [
+      "slice=surgical",
+      "gate=plan-confirm",
+      "mutated=True",
+      "placement=",
+      "scale=",
+      "min_rectangles=0",
+      "expects_choices=None",
+      "dump=docs/qa-reports/trust-break/patch/l4-surgical-preview.json l5-surgical-done.json"
+    ],
+    "additional_metadata": {
+      "id": "surg-nom-label-queue",
+      "slice": "surgical",
+      "dump": "docs/qa-reports/trust-break/patch/l4-surgical-preview.json l5-surgical-done.json",
+      "named_box": "NOM label queue",
+      "keep_prior_ids": true,
+      "gate": "plan-confirm",
+      "mutated": true,
+      "live_extra_generic_box": null,
+      "lookup_todos": true,
+      "expected_tools": [
+        "search_icons",
+        "add_item"
+      ]
+    },
+    "expected_tools": [
+      {
+        "name": "search_icons"
+      },
+      {
+        "name": "add_item"
+      }
+    ]
+  }
+]
