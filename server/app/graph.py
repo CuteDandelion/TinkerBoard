@@ -718,13 +718,8 @@ async def stream_chat(
             parsed_brief,
         )
         graph = get_graph()
-        usage: dict[str, Any] | None = None
-
         def snapshot() -> dict[str, Any]:
-            nonlocal usage
-            live_usage = last_llm_usage()
-            if live_usage:
-                usage = live_usage
+            usage = last_llm_usage()
             run_usage = llm_run_usage()
             payload_messages = last_llm_messages()
             if payload_messages:
@@ -789,12 +784,12 @@ async def stream_chat(
                         tokens_in = read.get("prompt_tokens")
                         tokens_out = read.get("completion_tokens")
                         if isinstance(tokens_in, int) or isinstance(tokens_out, int):
-                            usage = {
+                            usage_values = {
                                 key: value
                                 for key, value in read.items()
                                 if isinstance(value, int)
                             }
-                            remember_llm_call(usage_source=usage)
+                            remember_llm_call(usage_source=usage_values)
                     if payload.get("diagram") is not None:
                         yield "diagram", diagram_ops.client_diagram(payload["diagram"])
                 yield "debug", snapshot()

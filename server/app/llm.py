@@ -493,6 +493,7 @@ def remember_llm_call(
             # itself is outside the instrumented helper path.
             tracker.call_count = 1
         prior = tracker.usage or {}
+        merged = dict(prior)
         prompt = ints.get("prompt_tokens")
         completion = ints.get("completion_tokens")
         if isinstance(prompt, int):
@@ -502,7 +503,8 @@ def remember_llm_call(
             tracker.run_completion_tokens += completion - int(
                 prior.get("completion_tokens") or 0
             )
-        tracker.usage = ints
+        merged.update(ints)
+        tracker.usage = merged
 
 
 def last_llm_messages() -> list[Any] | None:

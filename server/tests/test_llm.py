@@ -263,6 +263,31 @@ def test_remember_llm_call_tracks_current_peak_and_run_totals_once() -> None:
     remember_llm_call(clear=True)
 
 
+def test_remember_llm_call_merges_partial_usage_without_double_counting() -> None:
+    remember_llm_call(clear=True)
+    remember_llm_call(
+        [{"role": "user", "content": "streamed"}],
+        {"prompt_tokens": 32_000, "completion_tokens": 1_200},
+        start=True,
+    )
+    remember_llm_call(usage_source={"completion_tokens": 1_300})
+    remember_llm_call(
+        usage_source={"prompt_tokens": 32_000, "completion_tokens": 1_300}
+    )
+
+    assert last_llm_usage() == {
+        "prompt_tokens": 32_000,
+        "completion_tokens": 1_300,
+    }
+    assert llm_run_usage() == {
+        "call_count": 1,
+        "run_prompt_tokens": 32_000,
+        "run_completion_tokens": 1_300,
+        "peak_prompt_tokens": 32_000,
+    }
+    remember_llm_call(clear=True)
+
+
 def test_mix_from_llm_messages_is_payload_not_post_body() -> None:
     compact = '{"t":"","i":[]}'
     messages = [

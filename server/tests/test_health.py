@@ -157,3 +157,22 @@ def test_done_payload_omits_unknown_token_strings(monkeypatch) -> None:
     assert done
     assert "unknown" not in done[0].lower()
     assert "OPENCODE_KEY" not in body
+
+
+def test_done_payload_clears_previous_usage_when_model_call_changes(monkeypatch) -> None:
+    async def fake_stream(*_args, **_kwargs):
+        yield "debug", {"call_count": 1, "tokens_in": 12, "tokens_out": 3}
+        yield "debug", {"call_count": 2}
+
+    monkeypatch.setattr("app.llm.get_api_key", lambda: "x")
+    monkeypatch.setattr("app.main.stream_chat", fake_stream)
+    client = TestClient(app)
+    response = client.post(
+        "/api/chat/stream",
+        json={"messages": [{"role": "user", "content": "hello"}], "diagram": {}},
+    )
+    assert response.status_code == 200
+    done = [chunk for chunk in response.text.split("event: ") if chunk.startswith("done")]
+    assert done
+    assert "tokens_in" not in done[0]
+    assert "tokens_out" not in done[0]

@@ -363,6 +363,55 @@ def test_stream_chat_debug_includes_usage_and_compact_mix(monkeypatch) -> None:
     assert "compact_soon" not in last
 
 
+def test_stream_chat_debug_clears_current_usage_when_next_call_is_pending(
+    monkeypatch,
+) -> None:
+    import asyncio
+
+    from langchain.messages import AIMessage
+
+    from app.graph import stream_chat
+    from app.llm import remember_llm_call
+
+    class FakeGraph:
+        async def astream(self, _state, config=None, **_kwargs):
+            yield "updates", {
+                "finish": {
+                    "messages": [
+                        AIMessage(
+                            content="First.",
+                            usage_metadata={
+                                "input_tokens": 40,
+                                "output_tokens": 8,
+                                "total_tokens": 48,
+                            },
+                        )
+                    ]
+                }
+            }
+            remember_llm_call(
+                [{"role": "system", "content": "Second call"}], start=True
+            )
+            yield "updates", {"qa": {}}
+
+    monkeypatch.setattr("app.graph.get_graph", lambda: FakeGraph())
+
+    async def fake_intent(*_a, **_k):
+        return "chitchat"
+
+    monkeypatch.setattr("app.graph.resolve_turn_intent", fake_intent)
+
+    async def collect():
+        return [item async for item in stream_chat([{"role": "user", "content": "hi"}], {})]
+
+    debugs = [item[1] for item in asyncio.run(collect()) if item[0] == "debug"]
+    assert debugs[-1]["call_count"] == 2
+    assert debugs[-1]["run_tokens_in"] == 40
+    assert "tokens_in" not in debugs[-1]
+    assert "tokens_out" not in debugs[-1]
+    assert "window" not in debugs[-1]
+
+
 def test_stream_chat_context_length_is_specific_error(monkeypatch) -> None:
     import asyncio
 

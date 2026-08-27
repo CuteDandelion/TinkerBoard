@@ -1323,7 +1323,8 @@ test('inspector is hidden until opened and shows context thought and trace', asy
           event: 'phase',
           data: {
             phase: 'finish',
-            summary: 'Writing a reply OPENCODE_KEY=sk-live-secret',
+            summary:
+              'Writing a reply OPENAI_API_KEY="openai secret" ANTHROPIC_API_KEY=anthropic-secret api_key=generic-secret access_token=access-secret Bearer abcdefghijklmnop',
           },
         },
         { event: 'thought', data: { text: 'Considering the board.' } },
@@ -1432,6 +1433,9 @@ test('inspector is hidden until opened and shows context thought and trace', asy
   await expect(page.locator('[data-inspector]')).not.toContainText(/Compact soon/i)
   await expect(page.locator('[data-inspector]')).not.toContainText(/\d+ B \(/)
   await expect(page.locator('[data-inspector]')).not.toContainText(/OPENCODE_KEY/)
+  await expect(page.locator('[data-inspector]')).not.toContainText(
+    /OPENAI_API_KEY|ANTHROPIC_API_KEY|generic-secret|access-secret|abcdefghijklmnop/,
+  )
   await expect(page.locator('.chat')).toBeVisible()
   await expect(page.locator('.canvas')).toBeVisible()
 
@@ -1448,4 +1452,86 @@ test('inspector is hidden until opened and shows context thought and trace', asy
   await page.getByPlaceholder('Ask the board…').click()
   await page.keyboard.press('`')
   await expect(page.locator('[data-inspector]')).toHaveCount(0)
+})
+
+test('inspector clears stale call usage while the next model call is pending', async ({ page }) => {
+  await page.goto('/')
+  await page.evaluate(() => localStorage.clear())
+  await page.reload()
+  await page.waitForSelector('.isoflow-host')
+  await page.getByRole('button', { name: 'Inspector' }).click()
+
+  await page.route('**/api/chat/stream', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: sseBody([
+        {
+          event: 'debug',
+          data: {
+            slices: { history: { tokens: 100, percent: 100, est: true } },
+            tokens_in: 1000,
+            tokens_out: 100,
+            call_count: 1,
+            run_tokens_in: 1000,
+            run_tokens_out: 100,
+            peak_tokens_in: 1000,
+          },
+        },
+        {
+          event: 'debug',
+          data: {
+            slices: { history: { tokens: 200, percent: 100, est: true } },
+            call_count: 2,
+            run_tokens_in: 1000,
+            run_tokens_out: 100,
+            peak_tokens_in: 1000,
+          },
+        },
+        { event: 'done', data: {} },
+      ]),
+    })
+  })
+
+  await page.getByPlaceholder('Ask the board…').fill('hello')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.locator('[data-inspector-context]')).toContainText('Model call 2')
+  await expect(page.locator('[data-inspector-window]')).toHaveText(
+    'est. 200 / 128,000 tokens (0.2%)',
+  )
+  await expect(page.locator('[data-inspector-context]')).not.toContainText('Current output')
+})
+
+test('switching projects clears Inspector state from an aborted run', async ({ page }) => {
+  await page.goto('/')
+  await page.evaluate(() => localStorage.clear())
+  await page.reload()
+  await page.waitForSelector('.isoflow-host')
+  await page.getByRole('button', { name: 'Inspector' }).click()
+
+  let release: (() => void) | undefined
+  await page.route('**/api/chat/stream', async (route) => {
+    await new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: sseBody([{ event: 'done', data: {} }]),
+    })
+  })
+
+  await page.getByPlaceholder('Ask the board…').fill('hello')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.locator('[data-debug-log-source="run"]')).toContainText('Turn started')
+  await expect.poll(() => Boolean(release)).toBe(true)
+
+  await page.locator('.project-btn').click()
+  await page.getByRole('menuitem', { name: 'New project' }).click()
+  release?.()
+
+  await expect(page.locator('[data-inspector-log]')).toContainText('No run events yet.')
+  await expect(page.locator('[data-inspector-window]')).toHaveCount(0)
+  await expect(page.locator('[data-trace-node]')).toHaveCount(0)
+  await expect(page.locator('[data-inspector-log]')).not.toContainText('Stopped by user')
 })

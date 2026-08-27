@@ -79,7 +79,7 @@ const MAX_DEBUG_LOG_ENTRIES = 200
 function sanitizeDebugLogText(value: string): string {
   return value
     .replace(
-      /\b(OPENCODE(?:_API)?_KEY)\s*[:=]\s*[^\s,;]+/gi,
+      /\b(?:[A-Z0-9_-]*(?:API[_-]?KEY|ACCESS[_-]?TOKEN|AUTH[_-]?TOKEN|CLIENT[_-]?SECRET|SECRET|PASSWORD)|TOKEN)\b\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
       '[redacted]',
     )
     .replace(
@@ -87,7 +87,10 @@ function sanitizeDebugLogText(value: string): string {
       '$1=[redacted]',
     )
     .replace(/\bbearer\s+[A-Za-z0-9._~+/-]{8,}/gi, 'Bearer [redacted]')
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[redacted]')
+    .replace(
+      /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{20,})\b/g,
+      '[redacted]',
+    )
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim()
@@ -194,6 +197,7 @@ export default function App() {
   const debugLogsRef = useRef<DebugLogEntry[]>([])
   const debugLogStartedAtRef = useRef(0)
   const debugLogNextIdRef = useRef(1)
+  const debugRunIdRef = useRef(0)
   const [liveThought, setLiveThought] = useState('')
   const [priorThoughts, setPriorThoughts] = useState<string[]>(() =>
     thoughtsNewestFirst(activeProject(loadStore()).thoughts),
@@ -211,7 +215,11 @@ export default function App() {
     level: DebugLogEntry['level'],
     source: DebugLogEntry['source'],
     rawMessage: string,
+    runId = debugRunIdRef.current,
   ) {
+    if (runId !== debugRunIdRef.current) {
+      return
+    }
     const message = sanitizeDebugLogText(rawMessage)
     if (!message) {
       return
@@ -230,11 +238,14 @@ export default function App() {
   }
 
   function resetDebugLogs() {
+    debugRunIdRef.current += 1
+    const runId = debugRunIdRef.current
     debugLogsRef.current = []
     debugLogStartedAtRef.current = performance.now()
     debugLogNextIdRef.current = 1
     setDebugLogs([])
-    pushDebugLog('info', 'run', 'Turn started')
+    pushDebugLog('info', 'run', 'Turn started', runId)
+    return runId
   }
 
   window.__TINKERBOARD__ = {
@@ -681,13 +692,30 @@ export default function App() {
     const turnDebug: DebugSnapshot = emptyDebugSnapshot()
     debugRef.current = turnDebug
     setDebug(turnDebug)
-    resetDebugLogs()
+    const debugRunId = resetDebugLogs()
+    const logDebug = (
+      level: DebugLogEntry['level'],
+      source: DebugLogEntry['source'],
+      message: string,
+    ) => pushDebugLog(level, source, message, debugRunId)
     let lastPhaseLog = ''
     let lastModelLog = ''
     let streamEnded = false
 
     const pushDebug = (partial: Partial<DebugSnapshot>) => {
-      const next: DebugSnapshot = { ...debugRef.current, ...partial }
+      const previous = debugRef.current
+      const callChanged =
+        typeof partial.callCount === 'number' &&
+        partial.callCount !== previous.callCount
+      const base: DebugSnapshot = callChanged
+        ? {
+            ...previous,
+            tokensIn: undefined,
+            tokensOut: undefined,
+            window: undefined,
+          }
+        : previous
+      const next: DebugSnapshot = { ...base, ...partial }
       if (partial.slices) {
         next.slices = partial.slices
       }
@@ -757,7 +785,7 @@ export default function App() {
             }`
             if (phaseLog !== lastPhaseLog) {
               lastPhaseLog = phaseLog
-              pushDebugLog('info', 'phase', phaseLog)
+              logDebug('info', 'phase', phaseLog)
             }
             return
           }
@@ -792,7 +820,7 @@ export default function App() {
             const line = formatActivity(data)
             if (line) {
               activity.push(line)
-              pushDebugLog('info', 'tool', line)
+              logDebug('info', 'tool', line)
               if (!isForbiddenChip(line)) {
                 phaseSummary = line
               }
@@ -825,7 +853,7 @@ export default function App() {
                 phaseSummary = 'Pick a design'
               }
               pushLive({ awaitingChoice: true })
-              pushDebugLog(
+              logDebug(
                 'info',
                 'choice',
                 `Waiting for a choice · ${parsed.length} option${parsed.length === 1 ? '' : 's'}`,
@@ -865,7 +893,7 @@ export default function App() {
                   const call = current.callCount
                     ? `Call ${current.callCount}`
                     : 'Current call'
-                  pushDebugLog(
+                  logDebug(
                     'info',
                     'model',
                     `${call} — ${formatDebugCount(current.tokensIn)} in / ${formatDebugCount(current.tokensOut ?? 0)} out`,
@@ -901,7 +929,7 @@ export default function App() {
             }
             if (!streamEnded) {
               streamEnded = true
-              pushDebugLog(
+              logDebug(
                 'info',
                 'stream',
                 rec.await === 'choice' ? 'Completed · waiting for choice' : 'Completed',
@@ -914,7 +942,7 @@ export default function App() {
             setError(streamError)
             if (!streamEnded) {
               streamEnded = true
-              pushDebugLog('error', 'stream', streamError)
+              logDebug('error', 'stream', streamError)
             }
           }
         },
@@ -925,7 +953,7 @@ export default function App() {
         setError(REACH_ERROR)
         if (!streamEnded) {
           streamEnded = true
-          pushDebugLog('error', 'stream', REACH_ERROR)
+          logDebug('error', 'stream', REACH_ERROR)
         }
       }
     } finally {
@@ -938,10 +966,10 @@ export default function App() {
       const stopped = controller.signal.aborted
       if (stopped && !streamEnded) {
         streamEnded = true
-        pushDebugLog('warn', 'stream', 'Stopped by user')
+        logDebug('warn', 'stream', 'Stopped by user')
       } else if (!stopped && !streamError && !streamEnded) {
         streamEnded = true
-        pushDebugLog('warn', 'stream', 'Ended without a completion event')
+        logDebug('warn', 'stream', 'Ended without a completion event')
       }
       const waitForChoice =
         awaiting &&
@@ -1050,6 +1078,12 @@ export default function App() {
     liveThoughtRef.current = ''
     setPriorThoughts(storedThoughts)
     setLiveThought('')
+    debugRunIdRef.current += 1
+    const emptyDebug = emptyDebugSnapshot()
+    debugRef.current = emptyDebug
+    setDebug(emptyDebug)
+    tracesRef.current = []
+    setTraces([])
     debugLogsRef.current = []
     setDebugLogs([])
     clearQueued()

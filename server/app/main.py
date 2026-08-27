@@ -76,6 +76,7 @@ async def chat_stream(body: ChatRequest, request: Request):
     async def events() -> AsyncIterator[str]:
         sent_done = False
         done_payload: dict[str, Any] = {}
+        debug_call_count: int | None = None
         try:
             async for event, data in stream_chat(
                 body.messages,
@@ -92,6 +93,11 @@ async def chat_stream(body: ChatRequest, request: Request):
                 if event == "brief" and isinstance(data, dict) and data.get("brief"):
                     done_payload = {**done_payload, "brief": data["brief"]}
                 if event == "debug" and isinstance(data, dict):
+                    call_count = data.get("call_count")
+                    if isinstance(call_count, int) and call_count != debug_call_count:
+                        debug_call_count = call_count
+                        done_payload.pop("tokens_in", None)
+                        done_payload.pop("tokens_out", None)
                     tokens_in = data.get("tokens_in")
                     tokens_out = data.get("tokens_out")
                     if isinstance(tokens_in, int):
