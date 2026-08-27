@@ -25,7 +25,7 @@ import {
   optionListing,
   parseChoices,
   parseDebug,
-  parseThought,
+  parseThoughtChunk,
   parseTodos,
   parseTrace,
   previewWaitSummary,
@@ -37,6 +37,7 @@ import {
   withChoiceTranscript,
   type DebugLogEntry,
   type DebugSnapshot,
+  type DebugThoughtSegment,
   type TraceSpan,
 } from './lib/sse'
 import {
@@ -99,6 +100,12 @@ function sanitizeDebugLogText(value: string): string {
 
 function formatDebugCount(value: number): string {
   return value.toLocaleString('en-US')
+}
+
+function toolLogLevel(line: string): DebugLogEntry['level'] {
+  return /\b(?:unknown icon|using server|fallback|mismatch|failed|warning)\b/i.test(line)
+    ? 'warn'
+    : 'info'
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -199,6 +206,7 @@ export default function App() {
   const debugLogNextIdRef = useRef(1)
   const debugRunIdRef = useRef(0)
   const [liveThought, setLiveThought] = useState('')
+  const [liveThoughtSegments, setLiveThoughtSegments] = useState<DebugThoughtSegment[]>([])
   const [priorThoughts, setPriorThoughts] = useState<string[]>(() =>
     thoughtsNewestFirst(activeProject(loadStore()).thoughts),
   )
@@ -639,6 +647,7 @@ export default function App() {
     setPriorThoughts(priorThoughtsRef.current)
     liveThoughtRef.current = ''
     setLiveThought('')
+    setLiveThoughtSegments([])
     commit((current) => {
       if (current.activeId !== projectId) {
         return current
@@ -700,6 +709,7 @@ export default function App() {
     ) => pushDebugLog(level, source, message, debugRunId)
     let lastPhaseLog = ''
     let lastModelLog = ''
+    const loggedModelCalls = new Map<number, string>()
     let streamEnded = false
 
     const pushDebug = (partial: Partial<DebugSnapshot>) => {
@@ -801,10 +811,35 @@ export default function App() {
             return
           }
           if (event === 'thought') {
-            const text = parseThought(data)
-            if (text) {
-              liveThoughtRef.current += text
+            const thought = parseThoughtChunk(data)
+            if (thought) {
+              liveThoughtRef.current += thought.text
               setLiveThought(liveThoughtRef.current)
+              setLiveThoughtSegments((current) => {
+                if (thought.callCount != null) {
+                  const existing = current.findIndex(
+                    (segment) => segment.callCount === thought.callCount,
+                  )
+                  if (existing >= 0) {
+                    return current.map((segment, index) =>
+                      index === existing
+                        ? { ...segment, text: segment.text + thought.text }
+                        : segment,
+                    )
+                  }
+                }
+                const previous = current[current.length - 1]
+                if (previous && previous.callCount === thought.callCount) {
+                  return [
+                    ...current.slice(0, -1),
+                    { ...previous, text: previous.text + thought.text },
+                  ]
+                }
+                return [
+                  ...current,
+                  { callCount: thought.callCount, text: thought.text },
+                ]
+              })
             }
             return
           }
@@ -820,11 +855,31 @@ export default function App() {
             const line = formatActivity(data)
             if (line) {
               activity.push(line)
-              logDebug('info', 'tool', line)
+              logDebug(toolLogLevel(line), 'tool', line)
               if (!isForbiddenChip(line)) {
                 phaseSummary = line
               }
               pushLive()
+            }
+            return
+          }
+          if (event === 'diagnostic') {
+            const rec =
+              data && typeof data === 'object'
+                ? (data as {
+                    level?: unknown
+                    source?: unknown
+                    message?: unknown
+                  })
+                : {}
+            const level =
+              rec.level === 'warn' || rec.level === 'error' ? rec.level : 'info'
+            const source =
+              rec.source === 'qa' || rec.source === 'validation'
+                ? rec.source
+                : 'run'
+            if (typeof rec.message === 'string' && rec.message.trim()) {
+              logDebug(level, source, rec.message.trim())
             }
             return
           }
@@ -880,7 +935,24 @@ export default function App() {
             if (parsed) {
               pushDebug(parsed)
               const current = debugRef.current
-              if (typeof current.tokensIn === 'number') {
+              if (parsed.modelCalls?.length) {
+                for (const call of parsed.modelCalls) {
+                  const signature = `${call.tokensIn ?? 'unknown'}:${call.tokensOut ?? 'unknown'}`
+                  if (loggedModelCalls.get(call.callCount) === signature) {
+                    continue
+                  }
+                  loggedModelCalls.set(call.callCount, signature)
+                  const usage =
+                    call.tokensIn == null && call.tokensOut == null
+                      ? 'usage unavailable'
+                      : `${call.tokensIn == null ? 'unknown' : formatDebugCount(call.tokensIn)} in / ${call.tokensOut == null ? 'unknown' : formatDebugCount(call.tokensOut)} out`
+                  logDebug(
+                    'info',
+                    'model',
+                    `Call ${call.callCount} — ${usage}`,
+                  )
+                }
+              } else if (typeof current.tokensIn === 'number') {
                 const modelLog = [
                   current.callCount ?? 0,
                   current.tokensIn,
@@ -1078,6 +1150,7 @@ export default function App() {
     liveThoughtRef.current = ''
     setPriorThoughts(storedThoughts)
     setLiveThought('')
+    setLiveThoughtSegments([])
     debugRunIdRef.current += 1
     const emptyDebug = emptyDebugSnapshot()
     debugRef.current = emptyDebug
@@ -1221,6 +1294,7 @@ export default function App() {
           open={store.debugOpen === true}
           snapshot={debug}
           liveThought={liveThought}
+          liveThoughtSegments={liveThoughtSegments}
           priorThoughts={priorThoughts}
           traces={traces}
           logs={debugLogs}

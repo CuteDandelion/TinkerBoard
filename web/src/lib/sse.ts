@@ -15,7 +15,7 @@ export type ChoiceOption = PendingChoice
 export type ChatEvent =
   | { event: 'phase'; data: { phase: string; summary?: string } }
   | { event: 'token'; data: { text: string } }
-  | { event: 'thought'; data: { text: string } }
+  | { event: 'thought'; data: { text: string; call_count?: number } }
   | {
       event: 'trace'
       data: {
@@ -33,6 +33,14 @@ export type ChatEvent =
   | { event: 'brief'; data: { brief: ArchitectureBrief } }
   | { event: 'diagram'; data: unknown }
   | { event: 'rationale'; data: { text: string } }
+  | {
+      event: 'diagnostic'
+      data: {
+        level: 'info' | 'warn' | 'error'
+        source: 'run' | 'qa' | 'validation'
+        message: string
+      }
+    }
   | { event: 'debug'; data: unknown }
   | { event: 'error'; data: { message: string } }
   | {
@@ -74,13 +82,33 @@ export type DebugSnapshot = {
   runTokensIn?: number
   runTokensOut?: number
   peakTokensIn?: number
+  modelCalls?: DebugModelCall[]
+}
+
+export type DebugModelCall = {
+  callCount: number
+  tokensIn?: number
+  tokensOut?: number
+}
+
+export type DebugThoughtSegment = {
+  callCount: number | null
+  text: string
 }
 
 export type DebugLogEntry = {
   id: number
   elapsedMs: number
   level: 'info' | 'warn' | 'error'
-  source: 'run' | 'phase' | 'tool' | 'model' | 'choice' | 'stream'
+  source:
+    | 'run'
+    | 'phase'
+    | 'tool'
+    | 'model'
+    | 'choice'
+    | 'stream'
+    | 'qa'
+    | 'validation'
   message: string
 }
 
@@ -103,14 +131,22 @@ export function emptyDebugSnapshot(): DebugSnapshot {
 }
 
 export function parseThought(data: unknown): string | null {
+  return parseThoughtChunk(data)?.text ?? null
+}
+
+export function parseThoughtChunk(
+  data: unknown,
+): { text: string; callCount: number | null } | null {
   if (!data || typeof data !== 'object') {
     return null
   }
-  const text = (data as { text?: unknown }).text
+  const rec = data as { text?: unknown; call_count?: unknown; callCount?: unknown }
+  const text = rec.text
   if (typeof text !== 'string' || !text) {
     return null
   }
-  return text
+  const parsedCall = debugCount(rec.call_count ?? rec.callCount)
+  return { text, callCount: parsedCall == null || parsedCall < 1 ? null : parsedCall }
 }
 
 export function parseTrace(data: unknown): TraceSpan | null {
@@ -543,6 +579,33 @@ export function parseDebug(data: unknown): Partial<DebugSnapshot> | null {
   const peakTokensIn = debugCount(rec.peak_tokens_in ?? rec.peakTokensIn)
   if (peakTokensIn != null) {
     next.peakTokensIn = peakTokensIn
+  }
+  const rawCalls = rec.model_calls ?? rec.modelCalls
+  if (Array.isArray(rawCalls)) {
+    const modelCalls: DebugModelCall[] = []
+    for (const raw of rawCalls) {
+      if (!raw || typeof raw !== 'object') {
+        continue
+      }
+      const item = raw as Record<string, unknown>
+      const modelCall = debugCount(item.call_count ?? item.callCount)
+      const modelTokensIn = debugCount(item.tokens_in ?? item.tokensIn)
+      const modelTokensOut = debugCount(item.tokens_out ?? item.tokensOut)
+      if (modelCall == null) {
+        continue
+      }
+      const parsedCall: DebugModelCall = { callCount: modelCall }
+      if (modelTokensIn != null) {
+        parsedCall.tokensIn = modelTokensIn
+      }
+      if (modelTokensOut != null) {
+        parsedCall.tokensOut = modelTokensOut
+      }
+      modelCalls.push(parsedCall)
+    }
+    if (modelCalls.length) {
+      next.modelCalls = modelCalls
+    }
   }
   return Object.keys(next).length ? next : null
 }

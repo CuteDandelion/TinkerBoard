@@ -189,9 +189,12 @@ def test_debug_payload_omits_unknown_and_sends_slices() -> None:
 def test_custom_event_passes_thought_and_trace() -> None:
     from app.graph import _custom_event
 
-    event, data = _custom_event({"event": "thought", "text": "Considering the board."})
+    event, data = _custom_event(
+        {"event": "thought", "text": "Considering the board.", "call_count": 3}
+    )
     assert event == "thought"
     assert data["text"] == "Considering the board."
+    assert data["call_count"] == 3
     event, data = _custom_event(
         {
             "event": "trace",
@@ -210,6 +213,21 @@ def test_custom_event_passes_thought_and_trace() -> None:
     event, data = _custom_event({"event": "error", "message": "Couldn't reach the agent."})
     assert event == "error"
     assert data["message"] == "Couldn't reach the agent."
+
+    event, data = _custom_event(
+        {
+            "event": "diagnostic",
+            "level": "warn",
+            "source": "qa",
+            "message": "wrong position API: expected 0,0; got 2,2",
+        }
+    )
+    assert event == "diagnostic"
+    assert data == {
+        "level": "warn",
+        "source": "qa",
+        "message": "wrong position API: expected 0,0; got 2,2",
+    }
 
 
 def test_trace_handler_nests_llm_under_graph_node(monkeypatch) -> None:
@@ -410,6 +428,86 @@ def test_stream_chat_debug_clears_current_usage_when_next_call_is_pending(
     assert "tokens_in" not in debugs[-1]
     assert "tokens_out" not in debugs[-1]
     assert "window" not in debugs[-1]
+
+
+def test_stream_chat_emits_started_call_snapshot_before_recursion_error(
+    monkeypatch,
+) -> None:
+    import asyncio
+
+    from langgraph.errors import GraphRecursionError
+
+    from app.graph import stream_chat
+    from app.llm import remember_llm_call
+
+    class FakeGraph:
+        async def astream(self, _state, config=None, **_kwargs):
+            remember_llm_call(
+                [{"role": "system", "content": "Call without usage"}],
+                start=True,
+            )
+            raise GraphRecursionError("execution exhausted its step limit")
+            yield  # pragma: no cover
+
+    monkeypatch.setattr("app.graph.get_graph", lambda: FakeGraph())
+
+    async def fake_intent(*_a, **_k):
+        return "architecture"
+
+    monkeypatch.setattr("app.graph.resolve_turn_intent", fake_intent)
+
+    async def collect():
+        return [
+            item
+            async for item in stream_chat(
+                [{"role": "user", "content": "draw it"}],
+                {},
+            )
+        ]
+
+    events = asyncio.run(collect())
+    assert events[-2][0] == "debug"
+    assert events[-2][1]["call_count"] == 1
+    assert events[-2][1]["model_calls"] == [{"call_count": 1}]
+    assert "tokens_in" not in events[-2][1]
+    assert events[-1][0] == "error"
+
+
+def test_stream_chat_preserves_intent_call_when_graph_construction_fails(
+    monkeypatch,
+) -> None:
+    import asyncio
+
+    from app.graph import stream_chat
+    from app.llm import remember_llm_call
+
+    async def fake_intent(*_a, **_k):
+        remember_llm_call(
+            [{"role": "system", "content": "Intent call without usage"}],
+            start=True,
+        )
+        return "architecture"
+
+    monkeypatch.setattr("app.graph.resolve_turn_intent", fake_intent)
+    monkeypatch.setattr(
+        "app.graph.get_graph",
+        lambda: (_ for _ in ()).throw(RuntimeError("graph construction failed")),
+    )
+
+    async def collect():
+        return [
+            item
+            async for item in stream_chat(
+                [{"role": "user", "content": "draw it"}],
+                {},
+            )
+        ]
+
+    events = asyncio.run(collect())
+    assert events[-2][0] == "debug"
+    assert events[-2][1]["call_count"] == 1
+    assert events[-2][1]["model_calls"] == [{"call_count": 1}]
+    assert events[-1][0] == "error"
 
 
 def test_stream_chat_context_length_is_specific_error(monkeypatch) -> None:

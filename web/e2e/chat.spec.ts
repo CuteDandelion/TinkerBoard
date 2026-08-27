@@ -1327,7 +1327,14 @@ test('inspector is hidden until opened and shows context thought and trace', asy
               'Writing a reply OPENAI_API_KEY="openai secret" ANTHROPIC_API_KEY=anthropic-secret api_key=generic-secret access_token=access-secret "OPENAI_API_KEY": "json secret" AWS_SECRET_ACCESS_KEY=aws-secret REFRESH_TOKEN=refresh-secret SESSION_TOKEN=session-secret PRIVATE_KEY=private-secret Bearer abcdefghijklmnop',
           },
         },
-        { event: 'thought', data: { text: 'Considering the board.' } },
+        {
+          event: 'thought',
+          data: { text: 'Considering the board.', call_count: 1 },
+        },
+        {
+          event: 'thought',
+          data: { text: 'Verifying coordinates and connectors.', call_count: 2 },
+        },
         {
           event: 'trace',
           data: { name: 'plan', type: 'chain', parent: null, status: 'end' },
@@ -1345,6 +1352,21 @@ test('inspector is hidden until opened and shows context thought and trace', asy
           data: {
             name: 'search_web',
             summary: 'Searching architecture references',
+          },
+        },
+        {
+          event: 'tool',
+          data: {
+            name: 'add_item',
+            summary: 'added VPC · 2,-1 (unknown icon aws-vpc, using server)',
+          },
+        },
+        {
+          event: 'diagnostic',
+          data: {
+            level: 'warn',
+            source: 'qa',
+            message: 'wrong position VPC: expected 2,0; got 2,-1',
           },
         },
         { event: 'token', data: { text: 'Hello from the board.' } },
@@ -1375,6 +1397,10 @@ test('inspector is hidden until opened and shows context thought and trace', asy
             run_tokens_in: 48000,
             run_tokens_out: 1200,
             peak_tokens_in: 32000,
+            model_calls: [
+              { call_count: 1 },
+              { call_count: 2, tokens_in: 32000, tokens_out: 800 },
+            ],
           },
         },
         { event: 'done', data: { tokens_in: 32000, tokens_out: 800 } },
@@ -1387,6 +1413,16 @@ test('inspector is hidden until opened and shows context thought and trace', asy
   await expect(page.getByText('Hello from the board.')).toBeVisible()
   await expect(page.locator('.chat-assistant')).not.toContainText('Considering the board.')
   await expect(page.locator('[data-inspector-thought]')).toContainText('Considering the board.')
+  await expect(page.locator('[data-thought-call="Model call 1"]')).toBeVisible()
+  await expect(page.locator('[data-thought-call="Model call 2"]')).toBeVisible()
+  await page.getByRole('searchbox', { name: 'Filter thought' }).fill('Verifying coordinates')
+  await expect(page.locator('[data-thought-call="Model call 1"]')).toHaveCount(0)
+  const latestThought = page.locator('[data-thought-call="Model call 2"]')
+  await expect(latestThought).toBeVisible()
+  await latestThought.locator('summary').click()
+  await expect(latestThought).not.toHaveAttribute('open', '')
+  await page.getByRole('searchbox', { name: 'Filter thought' }).fill('')
+  await expect(latestThought).not.toHaveAttribute('open', '')
   await expect(page.locator('[data-inspector-trace]')).toContainText('plan')
   await expect(page.locator('[data-inspector-trace]')).toContainText('llm')
   await expect(page.locator('[data-inspector-trace]')).toContainText('finish')
@@ -1423,13 +1459,23 @@ test('inspector is hidden until opened and shows context thought and trace', asy
   await expect(page.locator('[data-debug-log-source="tool"]')).toContainText(
     'Searching the web',
   )
-  await expect(page.locator('[data-debug-log-source="model"]')).toContainText(
+  await expect(
+    page.locator('[data-debug-log-source="tool"][data-debug-log-level="warn"]'),
+  ).toContainText('unknown icon aws-vpc')
+  await expect(
+    page.locator('[data-debug-log-source="qa"][data-debug-log-level="warn"]'),
+  ).toContainText('wrong position VPC')
+  await expect(page.locator('[data-debug-log-source="model"]')).toHaveCount(2)
+  await expect(page.locator('[data-debug-log-source="model"]').nth(0)).toContainText(
+    'Call 1 — usage unavailable',
+  )
+  await expect(page.locator('[data-debug-log-source="model"]').nth(1)).toContainText(
     'Call 2 — 32,000 in / 800 out',
   )
   await expect(page.locator('[data-debug-log-source="stream"]')).toContainText(
     'Completed',
   )
-  await expect(page.locator('[data-inspector]')).not.toContainText(/unknown/i)
+  await expect(page.locator('[data-inspector-context]')).not.toContainText(/unknown/i)
   await expect(page.locator('[data-inspector]')).not.toContainText(/Compact soon/i)
   await expect(page.locator('[data-inspector]')).not.toContainText(/\d+ B \(/)
   await expect(page.locator('[data-inspector]')).not.toContainText(/OPENCODE_KEY/)
@@ -1500,6 +1546,71 @@ test('inspector clears stale call usage while the next model call is pending', a
     'est. 200 / 128,000 tokens (0.2%)',
   )
   await expect(page.locator('[data-inspector-context]')).not.toContainText('Current output')
+})
+
+test('inspector labels a no-model turn as a request estimate', async ({ page }) => {
+  await page.goto('/')
+  await page.evaluate(() => localStorage.clear())
+  await page.reload()
+  await page.waitForSelector('.isoflow-host')
+  await page.getByRole('button', { name: 'Inspector' }).click()
+
+  await page.route('**/api/chat/stream', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: sseBody([{ event: 'done', data: {} }]),
+    })
+  })
+
+  await page.getByPlaceholder('Ask the board…').fill('keep this choice')
+  await page.getByRole('button', { name: 'Send' }).click()
+
+  await expect(page.locator('[data-inspector-context]')).toContainText('Request estimate')
+  await expect(page.locator('[data-inspector-context]')).not.toContainText('Current call')
+  await expect(page.locator('[data-inspector-context]')).not.toContainText('Run total')
+})
+
+test('terminal stream error stays prominent and never logs completion', async ({ page }) => {
+  await page.goto('/')
+  await page.evaluate(() => localStorage.clear())
+  await page.reload()
+  await page.waitForSelector('.isoflow-host')
+  await page.getByRole('button', { name: 'Inspector' }).click()
+
+  const noise = Array.from({ length: 220 }, (_, index) => ({
+    event: 'tool',
+    data: { name: 'add_item', summary: `added diagnostic item ${index} · ${index},0` },
+  }))
+  await page.route('**/api/chat/stream', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: sseBody([
+        ...noise,
+        {
+          event: 'error',
+          data: { message: 'The agent hit the step limit.' },
+        },
+        { event: 'done', data: {} },
+      ]),
+    })
+  })
+
+  await page.getByPlaceholder('Ask the board…').fill('draw the architecture')
+  await page.getByRole('button', { name: 'Send' }).click()
+
+  await expect(page.locator('[data-terminal-error]')).toContainText(
+    'The agent hit the step limit.',
+  )
+  await expect(page.locator('[data-terminal-error]')).toBeInViewport()
+  await expect(page.locator('.working-label')).toHaveText('Error')
+  await expect(page.locator('[data-debug-log-level="error"]')).toContainText(
+    'The agent hit the step limit.',
+  )
+  await expect(page.locator('[data-debug-log-source="stream"]')).not.toContainText(
+    'Completed',
+  )
 })
 
 test('switching projects clears Inspector state from an aborted run', async ({ page }) => {

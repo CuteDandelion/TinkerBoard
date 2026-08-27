@@ -17,7 +17,7 @@ from app.nodes.finish import (
     token_delta,
     turn_rationale,
 )
-from app.state import BoardState
+from app.state import MAX_CYCLES, BoardState
 
 ECS_BRIEF = {
     "title": "Containers on ECS",
@@ -130,6 +130,83 @@ def test_finish_empty_design_astreams(monkeypatch) -> None:
     text = result["messages"][0].content
     assert "12" not in text
     assert "couldn't draw" in text.lower()
+
+
+def test_finish_max_cycle_with_unresolved_plan_emits_error(monkeypatch) -> None:
+    events: list[dict] = []
+
+    monkeypatch.setattr("app.nodes.finish.emit", events.append)
+    monkeypatch.setattr("app.nodes.finish.emit_phase", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.finish.emit_todos", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        "app.nodes.finish.make_chat_model",
+        lambda: (_ for _ in ()).throw(AssertionError("must not write a success reply")),
+    )
+    model, _ = add_item(empty_model(), "API Gateway", "server", "", -1, 2)
+    result = asyncio.run(
+        finish_node(
+            _state(
+                "Add API Gateway at -2,2",
+                diagram=model,
+                todos=[
+                    {
+                        "id": "1",
+                        "title": "Add API Gateway at -2,2",
+                        "status": "in_progress",
+                    }
+                ],
+                qa={
+                    "ok": False,
+                    "issues": [
+                        "wrong position API Gateway: expected -2,2; got -1,2"
+                    ],
+                },
+                cycle=MAX_CYCLES,
+            )
+        )
+    )
+
+    assert result["messages"][0].content == ""
+    assert any(
+        event.get("event") == "error" and "could not complete" in event.get("message", "")
+        for event in events
+    )
+
+
+def test_finish_max_cycle_does_not_error_when_final_validation_resolves_plan(
+    monkeypatch,
+) -> None:
+    events: list[dict] = []
+
+    class FakeModel:
+        async def astream(self, _messages):
+            yield _chunk("API Gateway is in the approved position.")
+
+    monkeypatch.setattr("app.nodes.finish.emit", events.append)
+    monkeypatch.setattr("app.nodes.finish.emit_phase", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.finish.emit_todos", lambda *_a, **_k: None)
+    monkeypatch.setattr("app.nodes.finish.make_chat_model", lambda: FakeModel())
+    model, _ = add_item(empty_model(), "API Gateway", "server", "", -2, 2)
+
+    result = asyncio.run(
+        finish_node(
+            _state(
+                "Add API Gateway at -2,2",
+                diagram=model,
+                todos=[
+                    {
+                        "id": "1",
+                        "title": "Add API Gateway at -2,2",
+                        "status": "in_progress",
+                    }
+                ],
+                cycle=MAX_CYCLES,
+            )
+        )
+    )
+
+    assert result["messages"][0].content == "API Gateway is in the approved position."
+    assert not any(event.get("event") == "error" for event in events)
 
 
 def test_finish_hello_astreams(monkeypatch) -> None:

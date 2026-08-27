@@ -12,6 +12,7 @@ from app.llm import (
     estimate_tokens,
     is_window_or_timeout_error,
     judge_model_name,
+    llm_call_records,
     llm_run_usage,
     last_llm_usage,
     make_chat_model,
@@ -285,6 +286,41 @@ def test_remember_llm_call_merges_partial_usage_without_double_counting() -> Non
         "run_completion_tokens": 1_300,
         "peak_prompt_tokens": 32_000,
     }
+    remember_llm_call(clear=True)
+
+
+def test_remember_llm_call_keeps_a_complete_record_for_every_call() -> None:
+    remember_llm_call(clear=True)
+    for index in range(1, 4):
+        remember_llm_call(
+            [{"role": "user", "content": f"call {index}"}],
+            start=True,
+        )
+        remember_llm_call(
+            usage_source={
+                "prompt_tokens": index * 100,
+                "completion_tokens": index * 10,
+            }
+        )
+
+    assert llm_call_records() == [
+        {"call_count": 1, "tokens_in": 100, "tokens_out": 10},
+        {"call_count": 2, "tokens_in": 200, "tokens_out": 20},
+        {"call_count": 3, "tokens_in": 300, "tokens_out": 30},
+    ]
+    remember_llm_call(clear=True)
+
+
+def test_remember_llm_call_records_calls_even_when_usage_is_missing_or_partial() -> None:
+    remember_llm_call(clear=True)
+    remember_llm_call([{"role": "user", "content": "no usage"}], start=True)
+    remember_llm_call([{"role": "user", "content": "partial usage"}], start=True)
+    remember_llm_call(usage_source={"completion_tokens": 12})
+
+    assert llm_call_records() == [
+        {"call_count": 1},
+        {"call_count": 2, "tokens_out": 12},
+    ]
     remember_llm_call(clear=True)
 
 

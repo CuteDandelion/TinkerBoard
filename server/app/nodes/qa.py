@@ -9,6 +9,7 @@ import logging
 from app import diagram as diagram_ops
 from app.llm import log_go_error, make_chat_model, remember_llm_call, timeout_s
 from app.nodes.common import (
+    emit,
     emit_phase,
     emit_reasoning,
     extract_json,
@@ -74,4 +75,13 @@ async def qa_node(state: BoardState) -> dict:
                         issues.append(text)
     except Exception as exc:
         log_go_error(_log, exc, where="qa")
+    for issue in issues:
+        emit(
+            {
+                "event": "diagnostic",
+                "level": "warn",
+                "source": "qa",
+                "message": issue,
+            }
+        )
     return {"qa": {"ok": not issues, "issues": issues}}

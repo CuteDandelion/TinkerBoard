@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.runnables.config import get_config_list
+from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.prebuilt.tool_node import ToolRuntime
@@ -824,6 +825,10 @@ async def execute_node(state: BoardState, config: RunnableConfig) -> dict:
                     todos = list(data["todos"])
                 if isinstance(data.get("diagram"), dict):
                     live_diagram = data["diagram"]
+    except GraphRecursionError:
+        # Exhausting the execution loop is terminal. Continuing into observe/QA
+        # would allow a partial board to be reported as a successful result.
+        raise
     except Exception as exc:
         # Inner Go/tool failures must not abort the outer graph; observe still runs.
         log_go_error(_log, exc, where="execute")

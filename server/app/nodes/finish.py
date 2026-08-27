@@ -32,9 +32,10 @@ from app.nodes.common import (
     infer_scale_from_thread,
     last_user_text,
     message_text,
+    thought_payload,
 )
 from app.nodes.observe import observe_todos
-from app.state import MAX_TOOL_CALLS_PER_WAVE, BoardState, Todo
+from app.state import MAX_CYCLES, MAX_TOOL_CALLS_PER_WAVE, BoardState, Todo
 
 _log = logging.getLogger("tinkerboard.graph")
 
@@ -287,7 +288,7 @@ def _advance_content(seen: str, incoming: str) -> str:
 def _emit_thought(seen: str, incoming: str) -> str:
     delta, full = token_delta(seen, incoming)
     if delta:
-        emit({"event": "thought", "text": delta})
+        emit(thought_payload(delta))
     return full
 
 
@@ -449,6 +450,17 @@ async def finish_node(state: BoardState) -> dict:
     messages = finished.get("messages") or []
     emit_phase("finish", "Writing a reply")
     issues = (finished.get("qa") or {}).get("issues") or []
+    failed = [todo for todo in closed if todo.get("status") == "failed"]
+    if int(finished.get("cycle") or 0) >= MAX_CYCLES and (
+        failed or issues
+    ):
+        emit(
+            {
+                "event": "error",
+                "message": "The agent could not complete the approved plan before its step limit.",
+            }
+        )
+        return {"messages": [AIMessage(content="")], "todos": closed}
     leftover = _unfinished(closed)
     names = _item_names(finished)
     wave = int(finished.get("tool_calls_this_wave") or 0)
@@ -513,7 +525,7 @@ async def finish_node(state: BoardState) -> dict:
         return {"messages": [AIMessage(content="")], "todos": closed}
     if not thought.strip() and spoken.strip():
         thought = _MISSING_THOUGHT_NOTE
-        emit({"event": "thought", "text": thought})
+        emit(thought_payload(thought))
     if not spoken.strip():
         emit({"event": "error", "message": public_error(RuntimeError("empty spoken reply"))})
         return {"messages": [AIMessage(content="")], "todos": closed}

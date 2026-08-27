@@ -22,6 +22,10 @@ from app.state import BoardState, Todo
 _ADD = re.compile(
     r"(?i)^add\s+(?:an?\s+|the\s+)?(.+?)(?:\s+at\s+[-+]?\d+(?:\.\d+)?\s*,\s*[-+]?\d+(?:\.\d+)?)?$"
 )
+_ADD_AT = re.compile(
+    r"(?i)^add\s+(?:an?\s+|the\s+)?(.+?)\s+at\s+"
+    r"([-+]?\d+(?:\.\d+)?)\s*,\s*([-+]?\d+(?:\.\d+)?)\s*[.!?]*$"
+)
 _CONNECT = re.compile(r"(?i)^connect\s+(.+?)\s+to\s+(.+)$")
 _REMOVE = re.compile(r"(?i)^(?:remove|delete)\s+(.+)$")
 _MOVE = re.compile(r"(?i)^move\s+(.+?)(?:\s+to\b|\s+at\b|$)")
@@ -159,6 +163,13 @@ def add_todo_name(title: str) -> str | None:
     return match.group(1).strip()
 
 
+def add_todo_target(title: str) -> tuple[str, float, float] | None:
+    match = _ADD_AT.match((title or "").strip())
+    if not match:
+        return None
+    return match.group(1).strip(), float(match.group(2)), float(match.group(3))
+
+
 def connect_todo_names(title: str) -> tuple[str, str] | None:
     match = _CONNECT.match((title or "").strip())
     if not match:
@@ -180,6 +191,7 @@ _REPAIR_TOKENS = (
     "not connected",
     "no connector",
     "broken connector",
+    "wrong position",
 )
 _NO_ITEM_NAMED = re.compile(r"(?i)no item named\s+(.+)")
 
@@ -263,6 +275,24 @@ def validate_diagram(
 
     present = _name_set(diagram)
     for todo in todos:
+        target = add_todo_target(todo.get("title") or "")
+        if target:
+            name, x, y = target
+            matched = _match_present(present, name)
+            if matched is None:
+                if todo.get("status") == "done":
+                    issues.append(f"no item named {name}")
+                continue
+            tile = _tiles_by_norm(diagram).get(matched)
+            if tile is None:
+                issues.append(f"missing position for {name}")
+                continue
+            if abs(tile[0] - x) >= 0.51 or abs(tile[1] - y) >= 0.51:
+                issues.append(
+                    f"wrong position {name}: expected {x:g},{y:g}; "
+                    f"got {tile[0]:g},{tile[1]:g}"
+                )
+            continue
         if todo.get("status") != "done":
             continue
         added = add_todo_name(todo.get("title") or "")
@@ -280,6 +310,16 @@ def _todo_satisfied(todo: Todo, diagram: dict[str, Any]) -> bool | None:
             return True
         return None
     present = _name_set(diagram)
+    add_target = add_todo_target(title)
+    if add_target:
+        name, x, y = add_target
+        matched = _match_present(present, name)
+        if matched is None:
+            return False
+        tile = _tiles_by_norm(diagram).get(matched)
+        if tile is None:
+            return False
+        return abs(tile[0] - x) < 0.51 and abs(tile[1] - y) < 0.51
     added = add_todo_name(title)
     if added:
         return _match_present(present, added) is not None

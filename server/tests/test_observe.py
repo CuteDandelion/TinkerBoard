@@ -101,6 +101,34 @@ def test_observe_marks_add_done_when_item_exists() -> None:
     assert observation == ""
 
 
+def test_add_todo_stays_open_until_item_reaches_planned_position() -> None:
+    model = empty_model()
+    model, _ = add_item(model, "Redis", "server", "", 5, 2)
+    todos = [_todo("Add Redis at 6,0", "in_progress")]
+
+    progressed = progress_todos(todos, model)
+    observed, observation = observe_todos(model, todos, "Add Redis at 6,0")
+
+    assert progressed[0]["status"] == "in_progress"
+    assert observed[0]["status"] == "pending"
+    assert "wrong position Redis" in observation
+    assert "expected 6,0" in observation
+    assert "got 5,2" in observation
+
+
+def test_validate_diagram_flags_done_add_at_wrong_position() -> None:
+    model = empty_model()
+    model, _ = add_item(model, "API Gateway", "server", "", -1, 2)
+
+    issues = validate_diagram(
+        model,
+        [_todo("Add API Gateway at -2,2", "done")],
+        "Add API Gateway at -2,2",
+    )
+
+    assert "wrong position API Gateway: expected -2,2; got -1,2" in issues
+
+
 def test_after_observe_replans_on_open_todos() -> None:
     state: BoardState = {
         "messages": [],

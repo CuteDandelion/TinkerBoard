@@ -48,10 +48,30 @@ def message_reasoning(message: Any) -> str:
     return ""
 
 
+def thought_payload(text: str) -> dict[str, Any]:
+    payload: dict[str, Any] = {"event": "thought", "text": text}
+    try:
+        from app.llm import llm_run_usage
+
+        call_count = llm_run_usage().get("call_count")
+        if isinstance(call_count, int) and call_count > 0:
+            payload["call_count"] = call_count
+    except Exception:
+        pass
+    return payload
+
+
+def emit_thought(text: str) -> None:
+    if not text:
+        return
+    payload = thought_payload(text)
+    emit(payload)
+
+
 def emit_reasoning(message: Any) -> str:
     text = message_reasoning(message)
     if text.strip():
-        emit({"event": "thought", "text": text})
+        emit_thought(text)
     return text
 
 
@@ -63,11 +83,11 @@ def emit_thought_delta(seen: str, incoming: str) -> str:
     if seen and text.startswith(seen):
         piece = text[len(seen) :]
         if piece:
-            emit({"event": "thought", "text": piece})
+            emit_thought(piece)
         return text
     if seen and seen.startswith(text):
         return seen
-    emit({"event": "thought", "text": text})
+    emit_thought(text)
     return seen + text if seen else text
 
 

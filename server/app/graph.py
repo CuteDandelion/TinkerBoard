@@ -22,6 +22,7 @@ from app.llm import (
     estimate_tokens,
     last_llm_messages,
     last_llm_usage,
+    llm_call_records,
     llm_run_usage,
     log_go_error,
     mix_from_llm_messages,
@@ -105,6 +106,7 @@ def _debug_payload(
     thought_tokens: int | None = None,
     usage: dict[str, Any] | None = None,
     run_usage: dict[str, Any] | None = None,
+    model_calls: list[dict[str, int]] | None = None,
     estimated: bool = True,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {}
@@ -154,6 +156,8 @@ def _debug_payload(
             value = run_usage.get(source)
             if isinstance(value, int) and value >= 0:
                 payload[target] = value
+    if model_calls:
+        payload["model_calls"] = [dict(item) for item in model_calls]
     return payload
 
 
@@ -438,7 +442,11 @@ def _custom_event(data: Any) -> tuple[str, Any] | None:
     if event == "thought":
         text = data.get("text")
         if text:
-            return "thought", {"text": text}
+            payload = {"text": text}
+            call_count = data.get("call_count")
+            if isinstance(call_count, int) and call_count > 0:
+                payload["call_count"] = call_count
+            return "thought", payload
         return None
     if event == "trace":
         payload = {
@@ -454,6 +462,21 @@ def _custom_event(data: Any) -> tuple[str, Any] | None:
         return "trace", payload
     if event == "error":
         return "error", {"message": data.get("message") or "Couldn't reach the agent."}
+    if event == "diagnostic":
+        message = data.get("message")
+        if not isinstance(message, str) or not message.strip():
+            return None
+        level = str(data.get("level") or "info").strip().lower()
+        if level not in ("info", "warn", "error"):
+            level = "info"
+        source = str(data.get("source") or "run").strip().lower()
+        if source not in ("run", "qa", "validation"):
+            source = "run"
+        return "diagnostic", {
+            "level": level,
+            "source": source,
+            "message": message.strip(),
+        }
     if event == "tool":
         payload = {
             "name": data.get("name") or "tool",
@@ -701,6 +724,7 @@ async def stream_chat(
 ) -> AsyncIterator[tuple[str, Any]]:
     session = BoardSession(model=diagram_ops.coerce_diagram(diagram))
     token = set_board(session)
+    snapshot_fn = None
     try:
         remember_llm_call(clear=True)
         history = _history(messages)
@@ -709,18 +733,10 @@ async def stream_chat(
         parsed_options = coerce_client_options(
             options, user_text=user, brief=parsed_brief
         )
-        intent = await resolve_turn_intent(
-            user,
-            session.model,
-            history,
-            choice if choice in (1, 2, 3) else None,
-            parsed_options,
-            parsed_brief,
-        )
-        graph = get_graph()
         def snapshot() -> dict[str, Any]:
             usage = last_llm_usage()
             run_usage = llm_run_usage()
+            model_calls = llm_call_records()
             payload_messages = last_llm_messages()
             if payload_messages:
                 mix = mix_from_llm_messages(payload_messages)
@@ -731,6 +747,7 @@ async def stream_chat(
                     thought_tokens=mix["thought"] or None,
                     usage=usage,
                     run_usage=run_usage,
+                    model_calls=model_calls,
                     estimated=True,
                 )
             return _debug_payload(
@@ -738,9 +755,20 @@ async def stream_chat(
                 diagram_tokens=estimate_tokens(diagram_ops.to_compact(session.model)),
                 usage=usage,
                 run_usage=run_usage,
+                model_calls=model_calls,
                 estimated=True,
             )
 
+        snapshot_fn = snapshot
+        intent = await resolve_turn_intent(
+            user,
+            session.model,
+            history,
+            choice if choice in (1, 2, 3) else None,
+            parsed_options,
+            parsed_brief,
+        )
+        graph = get_graph()
         callbacks = _trace_callbacks()
         stream = graph.astream(
             _initial_state(
@@ -796,9 +824,13 @@ async def stream_chat(
         yield "debug", snapshot()
     except GraphRecursionError as exc:
         _log.warning("stream_chat recursion: %s", public_error(exc))
+        if snapshot_fn is not None:
+            yield "debug", snapshot_fn()
         yield "error", {"message": public_error(exc)}
     except Exception as exc:
         log_go_error(_log, exc, where="stream_chat")
+        if snapshot_fn is not None:
+            yield "debug", snapshot_fn()
         yield "error", {"message": public_error(exc)}
     finally:
         reset_board(token)

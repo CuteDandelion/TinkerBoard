@@ -140,3 +140,19 @@ test('Isoflow board error boundary has Reload', async ({ page }) => {
   expect(text).toMatch(/Reload/)
   expect(text).toMatch(/window\.location\.reload/)
 })
+
+test('FossFLOW canvas mounts without React list-key warnings', async ({ page }) => {
+  const keyWarnings: string[] = []
+  page.on('console', (message) => {
+    if (message.text().includes('Each child in a list should have a unique "key" prop')) {
+      keyWarnings.push(message.text())
+    }
+  })
+
+  await page.goto('/')
+  await page.evaluate(() => localStorage.clear())
+  await page.reload()
+  await page.waitForSelector('.isoflow-host')
+
+  expect(keyWarnings).toEqual([])
+})

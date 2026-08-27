@@ -107,6 +107,35 @@ def test_qa_timeout_keeps_heuristic_issues(monkeypatch) -> None:
     assert any("stacked tiles" in issue.lower() for issue in result["qa"]["issues"])
 
 
+def test_qa_emits_coordinate_mismatch_as_warning(monkeypatch) -> None:
+    events: list[dict] = []
+    model = empty_model()
+    model, _ = add_item(model, "API Gateway", "server", "", -1, 2)
+
+    monkeypatch.setattr("app.nodes.qa.emit", events.append)
+    monkeypatch.setattr("app.nodes.qa.emit_phase", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        "app.nodes.qa.make_chat_model",
+        lambda: (_ for _ in ()).throw(RuntimeError("offline")),
+    )
+    result = asyncio.run(
+        qa_node(
+            _state(
+                diagram=model,
+                todos=[_todo("Add API Gateway at -2,2", "done")],
+            )
+        )
+    )
+
+    assert result["qa"]["ok"] is False
+    assert {
+        "event": "diagnostic",
+        "level": "warn",
+        "source": "qa",
+        "message": "wrong position API Gateway: expected -2,2; got -1,2",
+    } in events
+
+
 def _sound_architecture() -> dict:
     model = empty_model()
     for index, name in enumerate(["CloudFront", "ALB", "ECS Fargate", "RDS"]):

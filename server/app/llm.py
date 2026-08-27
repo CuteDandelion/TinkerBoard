@@ -54,6 +54,7 @@ class _LlmTracker:
     run_prompt_tokens: int = 0
     run_completion_tokens: int = 0
     peak_prompt_tokens: int = 0
+    calls: dict[int, dict[str, int]] | None = None
 
 
 _llm_tracker: ContextVar[_LlmTracker | None] = ContextVar(
@@ -484,6 +485,9 @@ def remember_llm_call(
     if start:
         tracker.call_count += 1
         tracker.usage = None
+        if tracker.calls is None:
+            tracker.calls = {}
+        tracker.calls[tracker.call_count] = {"call_count": tracker.call_count}
     if messages is not None:
         tracker.messages = list(messages)
     ints = _usage_ints(usage_source)
@@ -505,6 +509,21 @@ def remember_llm_call(
             )
         merged.update(ints)
         tracker.usage = merged
+        current_prompt = merged.get("prompt_tokens")
+        current_completion = merged.get("completion_tokens")
+        if tracker.calls is None:
+            tracker.calls = {}
+        call_record = dict(
+            tracker.calls.get(
+                tracker.call_count,
+                {"call_count": tracker.call_count},
+            )
+        )
+        if isinstance(current_prompt, int):
+            call_record["tokens_in"] = current_prompt
+        if isinstance(current_completion, int):
+            call_record["tokens_out"] = current_completion
+        tracker.calls[tracker.call_count] = call_record
 
 
 def last_llm_messages() -> list[Any] | None:
@@ -515,6 +534,14 @@ def last_llm_messages() -> list[Any] | None:
 def last_llm_usage() -> dict[str, int] | None:
     tracker = _llm_tracker.get()
     return dict(tracker.usage) if tracker and tracker.usage is not None else None
+
+
+def llm_call_records() -> list[dict[str, int]]:
+    """Return one record for every model call, preserving unavailable usage."""
+    tracker = _llm_tracker.get()
+    if not tracker or not tracker.calls:
+        return []
+    return [dict(tracker.calls[key]) for key in sorted(tracker.calls)]
 
 
 def llm_run_usage() -> dict[str, int]:

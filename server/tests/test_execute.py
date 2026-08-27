@@ -1,7 +1,9 @@
 import asyncio
 import re
 
+import pytest
 from langchain.messages import AIMessage, HumanMessage, ToolMessage
+from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
@@ -242,6 +244,28 @@ def test_execute_node_contains_inner_failure(monkeypatch) -> None:
     assert result["diagram"]["items"][0]["name"] == "Web App"
     assert result["tool_calls_this_wave"] == 3
     assert result["todos"][0]["status"] == "done"
+
+
+def test_execute_node_propagates_inner_recursion_failure(monkeypatch) -> None:
+    class FakeInner:
+        async def astream(self, _init, **_kwargs):
+            if False:
+                yield None
+            raise GraphRecursionError("inner execution exhausted its step limit")
+
+    monkeypatch.setattr("app.nodes.execute.inner_graph", lambda: FakeInner())
+    state: BoardState = {
+        "messages": [{"role": "user", "content": "Add Redis"}],
+        "diagram": {},
+        "todos": [{"id": "1", "title": "Add Redis", "status": "pending"}],
+        "observation": "",
+        "qa": {"ok": True, "issues": []},
+        "cycle": 0,
+        "tool_calls_this_wave": 0,
+    }
+
+    with pytest.raises(GraphRecursionError):
+        asyncio.run(execute_node(state, {}))
 
 
 def test_diagram_channel_allows_parallel_writes() -> None:
