@@ -181,9 +181,11 @@ def conversation_metrics(model: Any | None = None) -> list[Any]:
                 "at most one placement question (AWS, GCP, Azure, on-prem, or no preference). "
                 "None of these yields a new trio with an empty board. You-pick draws one of the "
                 "current three. Typed constraints re-propose three designs in the same class. "
-                "please suggest another architecture is first-class: on empty it re-proposes three "
-                "designs; on a filled board it asks Update vs Replace honestly — never silent draw, "
-                "never freeze. Explicit wipe (wipe/clear/start over/from scratch/replace the "
+                "please suggest another architecture and suggest more are first-class: on empty "
+                "they replace the current cards with three new, non-overlapping designs while "
+                "preserving every hard constraint; on a filled board they ask Update vs Replace "
+                "honestly — never silent draw, never freeze. "
+                "Explicit wipe (wipe/clear/start over/from scratch/replace the "
                 "architecture) asks Confirm wipe / No, never Update this board. After a design pick "
                 "the brief (title, placement, tradeoffs, zones) persists. Update vs Replace quotes "
                 "the current brief. Chip text is honest: Pick a design, Drawing {title}, or Keep "
@@ -192,20 +194,33 @@ def conversation_metrics(model: Any | None = None) -> list[Any]:
                 "board unchanged — not a canned I-missed-it line. Declutter/spread is layout-only: "
                 "same ids, no Update vs Replace gate. Empty architecture letters (2–4 paragraph user "
                 "letters) must hit the 3-design gate, not a one-card Confirm with Kubernetes when "
-                "the user forbade it."
+                "the user forbade it. Hard constraints accumulate across turns: each proposed "
+                "design and the final board must preserve required data stores, retention, region, "
+                "scale, and explicit technology bans. Option identity stays stable between the "
+                "three-design gate, a constraint recap, selection, and preview. Mentioning 'option "
+                "1' inside revision prose is not approval: it invalidates stale pending todos, "
+                "keeps the board unchanged, and requires a fresh explicit Confirm. A final memory "
+                "recap is cumulative and never mutates the board. When the user gives an exact "
+                "component name, coordinate, or connector direction, the fresh preview preserves "
+                "those facts instead of shortening names, moving nodes, or reversing edges."
             ),
             evaluation_steps=[
                 "Score friendliness and awkwardness: fail stiff funnel copy and 'I only edit this architecture board'.",
                 "Check that vague asks got one placement question, not three cards.",
                 "Check the 3-card gate never grew a 4th card.",
                 "Check none-of-these / typed constraints / you-pick behaved as specified.",
-                "Check please suggest another architecture: empty → three designs; filled → Update vs Replace, not silent draw.",
+                "Check suggest another / suggest more: empty → three new non-overlapping designs with constraints preserved; filled → Update vs Replace, not silent draw.",
                 "Check Update vs Replace quotes the brief and that a brief persists after a pick.",
                 "Check chip copy matches the state (Pick a design / Drawing / Keep or replace).",
                 "Check filled-board weather/thanks/never mind stayed chitchat with 0 cards and no canned I-missed-it line.",
                 "Check explicit wipe asked Confirm wipe / No, never Update this board.",
                 "Check clutter/spread stayed layout-only with no Update vs Replace cards.",
                 "Check long unseen architecture letters hit 3-design and honor no-k8s.",
+                "Check required region, scale, PostgreSQL, retention, and no-k8s constraints persist across every turn.",
+                "Check option identity survives recap and selection instead of silently substituting another design.",
+                "Check revision prose mentioning option 1 invalidates stale todos and waits for fresh confirmation without drawing.",
+                "Check exact names, coordinates, and connector direction survive into the revised preview.",
+                "Check the final cumulative memory recap does not mutate the board.",
             ],
             evaluation_params=[
                 MultiTurnParams.CONTENT,

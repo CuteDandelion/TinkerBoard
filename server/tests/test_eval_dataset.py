@@ -134,6 +134,7 @@ def test_conversation_dataset_is_live_break_walks() -> None:
         assert banned.lower() not in blob, banned
     names = {str(item.get("name")) for item in records}
     assert "conv-helsinki-long" in names
+    assert "conv-vet-platform-constraint-revision" in names
     assert "conv-wipe-then-replace" in names
     assert "conv-lagos-wipe" in names
     assert "conv-lagos-update-vs-replace" not in names
@@ -153,6 +154,11 @@ def test_conversation_dataset_is_live_break_walks() -> None:
         "chitchat",
         "declutter",
         "queued-send",
+        "constraint-carryover",
+        "option-identity",
+        "approval-gate",
+        "memory",
+        "suggest-more",
     } <= marks
     wipe_rows = [
         item

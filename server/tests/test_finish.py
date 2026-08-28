@@ -495,6 +495,13 @@ def test_spoken_spaces_before_scale() -> None:
     assert spoken_spaces("S3 and ALB") == "S3 and ALB"
     assert spoken_spaces("option2") == "option 2"
     assert spoken_spaces("at50I'd") == "at 50 I'd"
+    assert spoken_spaces("around200 RPS with bursts to600") == (
+        "around 200 RPS with bursts to 600"
+    )
+    assert spoken_spaces("send7-year logs and retains4K clips") == (
+        "send 7-year logs and retains 4K clips"
+    )
+    assert spoken_spaces("serve20 clinics") == "serve 20 clinics"
 
 
 def test_tidy_spoken_collapses_restarted_paragraph() -> None:

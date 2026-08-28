@@ -90,6 +90,8 @@ export type DebugSnapshot = {
   runTokensIn?: number
   runTokensOut?: number
   peakTokensIn?: number
+  conversationTokens?: number
+  conversationWindow?: number
   modelCalls?: DebugModelCall[]
 }
 
@@ -640,6 +642,18 @@ export function parseDebug(data: unknown): Partial<DebugSnapshot> | null {
   const peakTokensIn = debugCount(rec.peak_tokens_in ?? rec.peakTokensIn)
   if (peakTokensIn != null) {
     next.peakTokensIn = peakTokensIn
+  }
+  const conversationTokens = debugCount(
+    rec.conversation_tokens ?? rec.conversationTokens,
+  )
+  if (conversationTokens != null) {
+    next.conversationTokens = conversationTokens
+  }
+  const conversationWindow = debugCount(
+    rec.conversation_window ?? rec.conversationWindow,
+  )
+  if (conversationWindow != null) {
+    next.conversationWindow = conversationWindow
   }
   const rawCalls = rec.model_calls ?? rec.modelCalls
   if (Array.isArray(rawCalls)) {

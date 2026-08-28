@@ -43,7 +43,7 @@ from app.nodes.common import (
     rejected_option_titles,
 )
 from app.nodes.finish import reasoning_from_chunk
-from app.state import ArchitectureBrief, BoardState, ChoiceOption, Todo
+from app.state import ArchitectureBrief, BoardState, ChoiceOption
 
 _log = logging.getLogger("tinkerboard.graph")
 

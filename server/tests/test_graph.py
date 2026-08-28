@@ -138,6 +138,7 @@ def test_debug_payload_omits_unknown_and_sends_slices() -> None:
         brief_tokens=1000,
         options_tokens=None,
         thought_tokens=500,
+        conversation_tokens=6400,
         usage=None,
         estimated=True,
     )
@@ -154,6 +155,8 @@ def test_debug_payload_omits_unknown_and_sends_slices() -> None:
     assert slices["thought"]["tokens"] == 500
     assert slices["history"]["est"] is True
     assert "options" not in slices
+    assert payload["conversation_tokens"] == 6400
+    assert payload["conversation_window"] == 6400 / 128000
     percents = (
         slices["history"]["percent"]
         + slices["diagram"]["percent"]
@@ -434,6 +437,8 @@ def test_stream_chat_debug_includes_usage_and_compact_mix(monkeypatch) -> None:
     assert last["slices"]["diagram"]["tokens"] == compact_tokens
     assert compact_tokens < estimate_tokens(model)
     transcript = go_messages(history)
+    assert last["conversation_tokens"] == estimate_tokens(transcript)
+    assert last["conversation_window"] == estimate_tokens(transcript) / 128000
     assert last["slices"]["history"]["tokens"] == estimate_tokens(transcript)
     assert last["slices"]["history"]["tokens"] < estimate_tokens(history)
     assert "unknown" not in str(last).lower()

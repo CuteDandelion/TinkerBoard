@@ -93,6 +93,7 @@ function ContextPane({ snapshot }: { snapshot: DebugSnapshot | null }) {
   const tokensOut = snapshot?.tokensOut
   const callCount = snapshot?.callCount
   const peakTokensIn = snapshot?.peakTokensIn
+  const conversationTokens = snapshot?.conversationTokens
   const runTokensIn = snapshot?.runTokensIn
   const runTokensOut = snapshot?.runTokensOut
   const total = mixTotal(slices)
@@ -123,11 +124,22 @@ function ContextPane({ snapshot }: { snapshot: DebugSnapshot | null }) {
             {formatTokens(CONTEXT_WINDOW_TOKENS)} ({windowPercent(peakTokensIn)}%)
           </p>
         ) : null}
+        {typeof conversationTokens === 'number' ? (
+          <p data-inspector-retained-context>
+            Retained conversation: {formatTokens(conversationTokens)} /{' '}
+            {formatTokens(CONTEXT_WINDOW_TOKENS)} ({windowPercent(conversationTokens)}%)
+          </p>
+        ) : null}
         {hasModelCall &&
         (typeof runTokensIn === 'number' || typeof runTokensOut === 'number') ? (
           <p>
-            Run total: {formatTokens(runTokensIn ?? 0)} in ·{' '}
+            This turn total: {formatTokens(runTokensIn ?? 0)} in ·{' '}
             {formatTokens(runTokensOut ?? 0)} out
+          </p>
+        ) : null}
+        {hasModelCall && typeof conversationTokens === 'number' ? (
+          <p className="context-note">
+            Current call varies by phase; retained conversation grows with the saved thread.
           </p>
         ) : null}
         {hasModelCall && typeof tokensOut === 'number' ? (

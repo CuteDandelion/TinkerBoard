@@ -9,16 +9,17 @@ from app.graph import after_plan, after_start, _initial_state
 from app.nodes.common import (
     PLAN_CONFIRM_TITLE,
     PLAN_PREVIEW_HINT,
-    fallback_declutter_todos,
     fallback_options,
     fallback_todos,
     is_architecture_options,
     is_plan_agreement,
     is_plan_gate,
+    merge_plan_todos,
     needs_replace_approval,
     plan_approval_options,
     plan_todos_from_options,
     preflight_plan_layout,
+    reconcile_explicit_plan_facts,
     sanitize_todos,
 )
 from app.nodes.plan import plan_node
@@ -262,6 +263,16 @@ def test_plan_keeps_lookup_todos_from_model(monkeypatch) -> None:
 
 def test_after_plan_empty_goes_to_finish() -> None:
     assert after_plan(_state("hello")) == "finish"
+
+
+def test_after_plan_constraint_recap_finishes_while_preserving_choices() -> None:
+    state = _state("Summarize the hard constraints. Do not change the board.")
+    state["intent"] = "chitchat"
+    state["options"] = fallback_options(
+        user_text="AWS in one EU region, PostgreSQL, 7-year audit, no Kubernetes"
+    )
+
+    assert after_plan(state) == "finish"
 
 
 def test_after_plan_open_todos_awaits_plan_gate() -> None:
@@ -1049,6 +1060,28 @@ def test_initial_state_plan_gate_choice_one_sets_plan_approved() -> None:
     assert after_start(state) == "plan"
 
 
+def test_posted_plan_gate_normalizes_compact_coordinates_and_connector_names() -> None:
+    options = plan_approval_options(
+        [
+            {
+                "id": "1",
+                "title": "Add RDS PostgreSQL at4,-4",
+                "status": "pending",
+            },
+            {
+                "id": "2",
+                "title": "Connect Lambda at0,0 to RDS PostgreSQL at4,-4",
+                "status": "pending",
+            },
+        ]
+    )
+
+    assert [todo["title"] for todo in plan_todos_from_options(options)] == [
+        "Add RDS PostgreSQL at 4,-4",
+        "Connect Lambda to RDS PostgreSQL",
+    ]
+
+
 def test_after_start_plan_gate_typed_revision_goes_to_plan() -> None:
     todos = [{"id": "1", "title": "Add CloudFront CDN at -8,4", "status": "pending"}]
     state = _state("add Redis instead of a CDN")
@@ -1077,6 +1110,7 @@ def test_plan_agreement_phrases() -> None:
         "please suggest another architecture",
         "ok add Redis",
         "go ahead and add Redis",
+        "Use option 1: replace DynamoDB with PostgreSQL",
     ):
         assert not is_plan_agreement(text), text
 
@@ -1315,6 +1349,362 @@ def test_sanitize_todos_keeps_connect_to_pending_add() -> None:
     assert any("Connect Redis to HAProxy" in title for title in titles)
 
 
+def test_sanitize_todos_reconciles_explicit_name_coordinate_and_direction() -> None:
+    todos = sanitize_todos(
+        [
+            {"id": "1", "title": "Add Lambda at 0,0", "status": "pending"},
+            {"id": "2", "title": "Add RDS at 3,0", "status": "pending"},
+            {"id": "3", "title": "Connect RDS to Lambda", "status": "pending"},
+        ],
+        (
+            "Revise option 1. Keep Lambda, use RDS PostgreSQL at 4,-4, and "
+            "connect Lambda to RDS PostgreSQL. Show the corrected plan before drawing."
+        ),
+        diagram={"items": []},
+    )
+
+    assert [todo["title"] for todo in todos] == [
+        "Add Lambda at 0,0",
+        "Add RDS PostgreSQL at 4,-4",
+        "Connect Lambda to RDS PostgreSQL",
+    ]
+
+
+def test_preflight_protects_explicit_coordinate_from_model_collision() -> None:
+    todos = preflight_plan_layout(
+        [
+            {"id": "1", "title": "Add Lambda at 4,-4", "status": "pending"},
+            {"id": "2", "title": "Add RDS PostgreSQL at 4,-4", "status": "pending"},
+        ],
+        {"items": []},
+        user_text="Use RDS PostgreSQL at 4,-4 and show the plan before drawing.",
+    )
+
+    titles = [todo["title"] for todo in todos]
+    assert "Add RDS PostgreSQL at 4,-4" in titles
+    assert "Add Lambda at 4,-4" not in titles
+
+
+def test_sanitize_prefers_exact_name_over_api_alias() -> None:
+    todos = sanitize_todos(
+        [
+            {"id": "1", "title": "Add API at 0,0", "status": "pending"},
+            {"id": "2", "title": "Add API Gateway at 4,0", "status": "pending"},
+        ],
+        "Keep API at 0,0 and put API Gateway at 8,0.",
+        diagram={"items": []},
+    )
+
+    assert [todo["title"] for todo in todos] == [
+        "Add API at 0,0",
+        "Add API Gateway at 8,0",
+    ]
+
+
+def test_preflight_surfaces_nudge_for_two_explicit_colliding_coordinates() -> None:
+    todos = preflight_plan_layout(
+        [
+            {"id": "1", "title": "Add API at 0,0", "status": "pending"},
+            {"id": "2", "title": "Add Lambda at 0,0", "status": "pending"},
+        ],
+        empty_model(),
+        user_text="Use API at 0,0 and Lambda at 0,0, then show the plan.",
+    )
+
+    titles = [todo["title"] for todo in todos]
+    assert "Add API at 0,0" in titles
+    assert "Add Lambda at 0,0" not in titles
+    assert len(set(titles)) == 2
+
+
+def test_plan_recap_preserves_pending_architecture_choices(monkeypatch) -> None:
+    def boom():
+        raise AssertionError("constraint recap should not call the planner")
+
+    monkeypatch.setattr("app.nodes.plan.make_chat_model", boom)
+    options = fallback_options(
+        user_text=(
+            "AWS in one EU region, PostgreSQL, 7-year audit logs, 200 RPS with "
+            "600 bursts, and must not use Kubernetes"
+        )
+    )
+    state = _state("Summarize the hard constraints. Do not change the board.")
+    state["intent"] = "chitchat"
+    state["options"] = options
+
+    result = asyncio.run(plan_node(state))
+
+    assert result["todos"] == []
+    assert [option["title"] for option in result["options"]] == [
+        option["title"] for option in options
+    ]
+    assert result["choice"] is None
+
+
+def test_plan_revision_replaces_conflicting_database_before_confirmation(monkeypatch) -> None:
+    def boom():
+        raise AssertionError("plan-gate revision should reconcile without a model call")
+
+    monkeypatch.setattr("app.nodes.plan.make_chat_model", boom)
+    stale = [
+        {"id": "1", "title": "Add API Gateway at -4,0", "status": "pending"},
+        {"id": "2", "title": "Add Lambda at 0,0", "status": "pending"},
+        {"id": "3", "title": "Add DynamoDB at 6,-4", "status": "pending"},
+        {"id": "4", "title": "Connect API Gateway to Lambda", "status": "pending"},
+        {"id": "5", "title": "Connect Lambda to DynamoDB", "status": "pending"},
+    ]
+    revision = (
+        "This plan still violates the PostgreSQL requirement and omits the 7-year "
+        "audit path. Revise option 1 to use API Gateway and Lambda with RDS "
+        "PostgreSQL at 4,-4, plus an S3 Glacier Audit Store at 4,4 with 7-year "
+        "retention. Connect Lambda to RDS PostgreSQL and connect Lambda to S3 "
+        "Glacier Audit Store. Show the corrected plan before drawing."
+    )
+    state = _state(revision)
+    state["intent"] = "surgical"
+    state["options"] = plan_approval_options(stale)
+    state["todos"] = stale
+
+    result = asyncio.run(plan_node(state))
+    titles = [todo["title"] for todo in result["todos"]]
+
+    assert not result.get("plan_approved")
+    assert is_plan_gate(result.get("options"))
+    assert "Add RDS PostgreSQL at 4,-4" in titles
+    assert "Add S3 Glacier Audit Store at 4,4" in titles
+    assert "Connect Lambda to RDS PostgreSQL" in titles
+    assert "Connect Lambda to S3 Glacier Audit Store" in titles
+    assert not any("dynamodb" in title.lower() for title in titles)
+    assert "Connect RDS PostgreSQL to Lambda" not in titles
+
+
+def test_plan_revision_replaces_stale_compute_with_explicit_use_clause(monkeypatch) -> None:
+    def boom():
+        raise AssertionError("explicit plan correction should not call the model")
+
+    monkeypatch.setattr("app.nodes.plan.make_chat_model", boom)
+    stale = [
+        {"id": "1", "title": "Add CloudFront at -8,4", "status": "pending"},
+        {"id": "2", "title": "Add App Runner at -2,2", "status": "pending"},
+        {"id": "3", "title": "Connect CloudFront to App Runner", "status": "pending"},
+    ]
+    revision = (
+        "This plan violates the requirements. Revise option 1 to use API Gateway "
+        "and Lambda with RDS PostgreSQL at 4,-4. Connect Lambda to RDS PostgreSQL. "
+        "Show the corrected plan before drawing."
+    )
+    state = _state(revision)
+    state["intent"] = "surgical"
+    state["options"] = plan_approval_options(stale)
+    state["todos"] = stale
+
+    result = asyncio.run(plan_node(state))
+    titles = [todo["title"] for todo in result["todos"]]
+
+    assert any(title.startswith("Add API Gateway at ") for title in titles)
+    assert any(title.startswith("Add Lambda at ") for title in titles)
+    assert "Connect API Gateway to Lambda" in titles
+    assert "Connect Lambda to RDS PostgreSQL" in titles
+    assert not any("app runner" in title.lower() for title in titles)
+    assert not result.get("plan_approved")
+
+
+def test_plan_revision_preserves_explicit_compute_order_for_implied_connector(
+    monkeypatch,
+) -> None:
+    def boom():
+        raise AssertionError("explicit plan correction should not call the model")
+
+    monkeypatch.setattr("app.nodes.plan.make_chat_model", boom)
+    stale = [
+        {"id": "1", "title": "Add App Runner at -2,2", "status": "pending"},
+    ]
+    state = _state(
+        "Revise option 1 to use Lambda and API Gateway with RDS PostgreSQL. "
+        "Show the corrected plan before drawing."
+    )
+    state["intent"] = "surgical"
+    state["options"] = plan_approval_options(stale)
+    state["todos"] = stale
+
+    result = asyncio.run(plan_node(state))
+    titles = [todo["title"] for todo in result["todos"]]
+
+    assert "Connect Lambda to API Gateway" in titles
+    assert "Connect API Gateway to Lambda" not in titles
+
+
+def test_plan_revision_keeps_compute_explicitly_marked_unchanged(monkeypatch) -> None:
+    def boom():
+        raise AssertionError("explicit plan correction should not call the model")
+
+    monkeypatch.setattr("app.nodes.plan.make_chat_model", boom)
+    stale = [
+        {"id": "1", "title": "Add CloudFront at -8,4", "status": "pending"},
+        {"id": "2", "title": "Add App Runner at -2,2", "status": "pending"},
+        {"id": "3", "title": "Connect CloudFront to App Runner", "status": "pending"},
+    ]
+    state = _state(
+        "Revise option 1 to use API Gateway and Lambda with the existing App "
+        "Runner unchanged. Show the corrected plan before drawing."
+    )
+    state["intent"] = "surgical"
+    state["options"] = plan_approval_options(stale)
+    state["todos"] = stale
+
+    result = asyncio.run(plan_node(state))
+    titles = [todo["title"] for todo in result["todos"]]
+
+    assert any(title.startswith("Add App Runner at ") for title in titles)
+    assert "Connect CloudFront to App Runner" in titles
+    assert "Connect API Gateway to Lambda" in titles
+
+
+def test_plan_revision_does_not_treat_unrelated_keep_as_component_preservation(
+    monkeypatch,
+) -> None:
+    def boom():
+        raise AssertionError("explicit plan correction should not call the model")
+
+    monkeypatch.setattr("app.nodes.plan.make_chat_model", boom)
+    stale = [
+        {"id": "1", "title": "Add CloudFront at -8,4", "status": "pending"},
+        {"id": "2", "title": "Add App Runner at -2,2", "status": "pending"},
+        {"id": "3", "title": "Connect CloudFront to App Runner", "status": "pending"},
+    ]
+    state = _state(
+        "Keep costs low by replacing App Runner. Revise option 1 to use API "
+        "Gateway and Lambda with RDS PostgreSQL. Show the corrected plan before "
+        "drawing."
+    )
+    state["intent"] = "surgical"
+    state["options"] = plan_approval_options(stale)
+    state["todos"] = stale
+
+    result = asyncio.run(plan_node(state))
+    titles = [todo["title"] for todo in result["todos"]]
+
+    assert not any("app runner" in title.lower() for title in titles)
+    assert "Connect API Gateway to Lambda" in titles
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "Keep App Runner's logs, but replace App Runner.",
+        "Keep App Runner unchanged? Actually replace App Runner.",
+        "Keep App Runner unchanged? Actually replace the current App Runner.",
+        "Keep App Runner unchanged? Actually remove our App Runner.",
+        "Keep App Runner unchanged? Actually drop the old App Runner.",
+    ],
+)
+def test_plan_revision_explicit_removal_overrides_earlier_keep(
+    monkeypatch, prefix: str
+) -> None:
+    def boom():
+        raise AssertionError("explicit plan correction should not call the model")
+
+    monkeypatch.setattr("app.nodes.plan.make_chat_model", boom)
+    stale = [
+        {"id": "1", "title": "Add CloudFront at -8,4", "status": "pending"},
+        {"id": "2", "title": "Add App Runner at -2,2", "status": "pending"},
+        {"id": "3", "title": "Connect CloudFront to App Runner", "status": "pending"},
+    ]
+    state = _state(
+        f"{prefix} Revise option 1 to use API Gateway and Lambda with RDS "
+        "PostgreSQL. Show the corrected plan before drawing."
+    )
+    state["intent"] = "surgical"
+    state["options"] = plan_approval_options(stale)
+    state["todos"] = stale
+
+    result = asyncio.run(plan_node(state))
+    titles = [todo["title"] for todo in result["todos"]]
+
+    assert not any("app runner" in title.lower() for title in titles)
+    assert "Connect API Gateway to Lambda" in titles
+
+
+def test_plan_gate_canonicalizes_duplicate_add_coordinate_suffixes() -> None:
+    options = plan_approval_options(
+        [
+            {
+                "id": "1",
+                "title": "Add CloudWatch Logs at 0,-2 at -4,-4",
+                "status": "pending",
+            }
+        ]
+    )
+
+    assert plan_todos_from_options(options) == [
+        {
+            "id": "1",
+            "title": "Add CloudWatch Logs at 0,-2",
+            "status": "pending",
+        }
+    ]
+
+
+def test_explicit_connector_only_replaces_when_both_endpoints_match() -> None:
+    todos = [
+        {"id": "1", "title": "Add API Gateway at -4,0", "status": "pending"},
+        {"id": "2", "title": "Add Lambda at 0,0", "status": "pending"},
+        {"id": "3", "title": "Add RDS PostgreSQL at 4,0", "status": "pending"},
+        {"id": "4", "title": "Connect API Gateway to Lambda", "status": "pending"},
+    ]
+
+    result = reconcile_explicit_plan_facts(todos, "Connect Lambda to RDS PostgreSQL.")
+    titles = [todo["title"] for todo in result]
+
+    assert "Connect API Gateway to Lambda" in titles
+    assert "Connect Lambda to RDS PostgreSQL" in titles
+
+
+def test_additional_primary_store_does_not_remove_existing_store() -> None:
+    existing = [
+        {"id": "1", "title": "Add RDS PostgreSQL at 4,0", "status": "pending"},
+        {"id": "2", "title": "Connect Lambda to RDS PostgreSQL", "status": "pending"},
+    ]
+    extra = [
+        {"id": "3", "title": "Add DynamoDB at 4,4", "status": "pending"},
+        {"id": "4", "title": "Connect Lambda to DynamoDB", "status": "pending"},
+    ]
+
+    titles = [todo["title"] for todo in merge_plan_todos(existing, extra)]
+
+    assert "Add RDS PostgreSQL at 4,0" in titles
+    assert "Connect Lambda to RDS PostgreSQL" in titles
+    assert "Add DynamoDB at 4,4" in titles
+    assert "Connect Lambda to DynamoDB" in titles
+
+
+def test_plan_additive_store_revision_keeps_existing_primary_store(monkeypatch) -> None:
+    def boom():
+        raise AssertionError("plan-gate additive revision should not call the model")
+
+    monkeypatch.setattr("app.nodes.plan.make_chat_model", boom)
+    existing = [
+        {"id": "1", "title": "Add Lambda at 0,0", "status": "pending"},
+        {"id": "2", "title": "Add RDS PostgreSQL at 4,0", "status": "pending"},
+        {"id": "3", "title": "Connect Lambda to RDS PostgreSQL", "status": "pending"},
+    ]
+    state = _state(
+        "Could you revise option 1 by adding Postgres as a secondary store?"
+    )
+    state["intent"] = "surgical"
+    state["options"] = plan_approval_options(existing)
+    state["todos"] = existing
+
+    result = asyncio.run(plan_node(state))
+    titles = [todo["title"] for todo in result["todos"]]
+
+    assert "Add RDS PostgreSQL at 4,0" in titles
+    assert "Connect Lambda to RDS PostgreSQL" in titles
+    assert any(title.lower().startswith("add postgres") for title in titles)
+    assert is_plan_gate(result.get("options"))
+    assert not result.get("plan_approved")
+
+
 def test_plan_named_component_prose_is_surgical_preview(monkeypatch) -> None:
     from app.nodes.common import fallback_todos, is_surgical_request, plan_replaces_board
     from app.intent import fail_closed_intent
@@ -1322,7 +1712,6 @@ def test_plan_named_component_prose_is_surgical_preview(monkeypatch) -> None:
     assert is_surgical_request(_ELECTRICIAN) is True
     assert fail_closed_intent(_ELECTRICIAN, _HA_BOARD) == "surgical"
     titles = [todo["title"] for todo in fallback_todos(_ELECTRICIAN)]
-    blob = " ".join(titles).lower()
     assert any("raspberry" in title.lower() or "vineyard" in title.lower() for title in titles)
     assert any("mqtt" in title.lower() or "mosquitto" in title.lower() for title in titles)
     assert plan_replaces_board(fallback_todos(_ELECTRICIAN), _HA_BOARD) is False

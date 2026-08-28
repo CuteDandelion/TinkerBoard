@@ -674,12 +674,26 @@ _REJECT = re.compile(
     r"\bsomething cheaper\b|\bmake it cheaper\b|\bnot (?:these|this|that)\b|"
     r"\banother (?:architecture|design|option)\b|"
     r"\bother (?:architecture|designs?|options?)\b|"
-    r"\bsuggest another\b|\bshow me (?:other|another)\b|"
+    r"\bsuggest (?:another|more)\b|\bshow me (?:other|another)\b|"
     r"\btry (?:another|a different)\b|\bi prefer\b"
     r")"
 )
 _SHORT_NO = re.compile(r"(?i)^\s*(no|nope|nah)[\s!.?]*$")
 _OPTION_KEY = re.compile(r"(?i)\boption\s*([123])\b")
+_OPTION_REVISION = re.compile(
+    r"(?i)(?:"
+    r"\b(?:revise|adjust|modify|fix|correct|rework|update|change)\s+"
+    r"(?:the\s+)?option\s*[123]\b|"
+    r"\bmake\s+(?:the\s+)?option\s*[123]\s+"
+    r"(?:use|include|add|remove|replace|keep|avoid)\b|"
+    r"\boption\s*[123]\s+(?:needs?|requires?)\s+"
+    r"(?:revision|changes?|fix(?:ing)?|correction)\b|"
+    r"\boption\s*[123]\s+(?:should|must)\s+"
+    r"(?:use|include|add|remove|replace|keep|avoid)\b|"
+    r"\boption\s*[123]\s+(?:is|still)\s+"
+    r"(?:wrong|invalid|incomplete|missing|violat\w*)\b"
+    r")"
+)
 _REPLACE_TITLES = frozenset(
     {
         "update this board",
@@ -736,7 +750,7 @@ _NO_K8S = re.compile(
 _BAN_K8S = re.compile(
     r"(?i)("
     r"\b(?:no|without|avoid|skip)\s+" + _K8S_NAME + r"\b|"
-    r"\b(?:will not|won['\u2019]?t|cannot|can['\u2019]?t|do not|don['\u2019]?t)\s+"
+    r"\b(?:must not|will not|won['\u2019]?t|cannot|can['\u2019]?t|do not|don['\u2019]?t)\s+"
     r"(?:run\s+|use\s+|hire\s+.{0,24})?" + _K8S_NAME + r"\b|"
     r"\bhate(?:s)?\s+" + _K8S_NAME + r"\b|"
     r"\b" + _K8S_NAME + r"\s+is\s+a\s+non[- ]starter\b|"
@@ -854,6 +868,8 @@ _BARE_KEY = re.compile(r"^\s*([123])\s*[.!?]*\s*$")
 
 def prefer_option_key(user_text: str) -> int | None:
     text = (user_text or "").strip()
+    if _OPTION_REVISION.search(text):
+        return None
     match = _OPTION_KEY.search(text)
     if match:
         return int(match.group(1))
@@ -1056,7 +1072,7 @@ _PLAN_AGREE = re.compile(
     r"let['\u2019]?s\s+go|"
     r"proceed|"
     r"draw\s+(?:it|that)|"
-    r"use\s+option\s*1(?:\s*:.*)?"
+    r"use\s+option\s*1\s*:\s*(?:confirm|do\s+it)"
     r")\s*[.!?]*\s*$"
 )
 _PLAN_GATE_TITLES = frozenset({"do it", "change the plan", "confirm", "looks good"})
@@ -1860,7 +1876,7 @@ def plan_approval_options(
     copied: list[Todo] = []
     titles: list[str] = []
     for index, todo in enumerate(todos or [], start=1):
-        title = str(todo.get("title") or "").strip()
+        title = _canonical_model_todo_title(todo.get("title"))
         if not title:
             continue
         copied.append(
@@ -1888,7 +1904,14 @@ def plan_todos_from_options(options: list[ChoiceOption] | None) -> list[Todo]:
     for option in options or []:
         ident = str(option.get("id") or "")
         if ident in {"do-it", "do-it-replace"} or option.get("key") == 1:
-            return parse_todos(option.get("todos") or [])
+            return [
+                {
+                    **todo,
+                    "title": _canonical_model_todo_title(todo.get("title")),
+                }
+                for todo in parse_todos(option.get("todos") or [])
+                if _canonical_model_todo_title(todo.get("title"))
+            ]
     return []
 
 
@@ -2328,6 +2351,266 @@ def parse_add_todo(title: str) -> tuple[str, float | None, float | None] | None:
     return name, float(match.group(2)), float(match.group(3))
 
 
+_EXPLICIT_TILE = re.compile(
+    r"(?i)([A-Za-z][A-Za-z0-9 /+._-]{0,60}?)\s+at\s+"
+    r"([-+]?\d+(?:\.\d+)?)\s*,\s*([-+]?\d+(?:\.\d+)?)"
+)
+_EXPLICIT_NAME_PREFIX = re.compile(
+    r"(?i)\b(?:add|place|put|use|with|plus|and|then|keep)\b"
+)
+_EXPLICIT_CONNECT = re.compile(
+    r"(?i)\bconnect\s+(?:an?\s+|the\s+)?(.+?)\s+to\s+"
+    r"(?:an?\s+|the\s+)?(.+?)(?=\s+and\s+connect\b|[.;\n]|$)"
+)
+_EXPLICIT_USE_CLAUSE = re.compile(
+    r"(?is)\b(?:revise|change|correct)\b.{0,96}?\bto\s+use\s+(.+?)\s+with\b"
+)
+_EXPLICIT_COMPONENT_SPECS: tuple[tuple[str, str], ...] = (
+    (r"\bapi\s+gateway\b", "API Gateway"),
+    (r"\blambda\b", "Lambda"),
+    (r"\bapp\s+runner\b", "App Runner"),
+    (r"\belastic\s+beanstalk\b", "Elastic Beanstalk"),
+    (r"\becs(?:\s+fargate)?\b", "ECS Fargate"),
+    (r"\bec2(?:\s+auto\s+scaling(?:\s+group)?)?\b", "EC2 Auto Scaling Group"),
+)
+_REPLACEABLE_COMPUTE = re.compile(
+    r"(?i)\b(?:api\s+gateway|lambda|app\s+runner|elastic\s+beanstalk|"
+    r"ecs(?:\s+fargate)?|ec2(?:\s+auto\s+scaling(?:\s+group)?)?)\b"
+)
+_EXPLICIT_REMOVE_BEFORE = re.compile(
+    r"(?i)\b(?:remove|removing|replace|replacing|delete|drop)\s+"
+    r"(?:(?:the|our|my|this|that|current|old|original|previous|existing)\s+){0,3}$"
+)
+
+
+def _literal_component_name(raw: str) -> str:
+    text = re.sub(r"\s+", " ", (raw or "").strip().strip(" ,:;.!?"))
+    text = re.sub(r"(?i)^(?:an?|the)\s+", "", text).strip()
+    return text[:40]
+
+
+def _same_component_name(left: str, right: str) -> bool:
+    one = _norm_component_name(left)
+    two = _norm_component_name(right)
+    return bool(one and two and (one == two or one in two or two in one))
+
+
+def _component_name_score(left: str, right: str) -> int:
+    one = _norm_component_name(left)
+    two = _norm_component_name(right)
+    if not one or not two:
+        return 0
+    if one == two:
+        return 2
+    return 1 if one in two or two in one else 0
+
+
+def _unique_best_index(scores: list[tuple[int, int]]) -> int | None:
+    if not scores:
+        return None
+    best = max(score for score, _ in scores)
+    winners = [index for score, index in scores if score == best and score > 0]
+    return winners[0] if len(winners) == 1 else None
+
+
+def _connector_match_score(
+    pair: tuple[str, str], left: str, right: str
+) -> int:
+    forward = (
+        _component_name_score(pair[0], left),
+        _component_name_score(pair[1], right),
+    )
+    reverse = (
+        _component_name_score(pair[0], right),
+        _component_name_score(pair[1], left),
+    )
+    scores = [sum(values) for values in (forward, reverse) if all(values)]
+    return max(scores, default=0)
+
+
+def _explicit_plan_facts(user_text: str) -> tuple[list[tuple[str, float, float]], list[tuple[str, str]]]:
+    text = user_text or ""
+    adds: list[tuple[str, float, float]] = []
+    for match in _EXPLICIT_TILE.finditer(text):
+        raw_name = _EXPLICIT_NAME_PREFIX.split(match.group(1))[-1]
+        name = _literal_component_name(raw_name)
+        if name:
+            adds.append((name, float(match.group(2)), float(match.group(3))))
+    connects: list[tuple[str, str]] = []
+    for match in _EXPLICIT_CONNECT.finditer(text):
+        left = _literal_component_name(match.group(1))
+        right = _literal_component_name(match.group(2))
+        if left and right:
+            connects.append((left, right))
+    return adds, connects
+
+
+def _explicit_replacement_components(user_text: str) -> list[str]:
+    match = _EXPLICIT_USE_CLAUSE.search(user_text or "")
+    if not match:
+        return []
+    clause = match.group(1)
+    matches: list[tuple[int, str]] = []
+    for pattern, name in _EXPLICIT_COMPONENT_SPECS:
+        found = re.search(pattern, clause, re.IGNORECASE)
+        if found:
+            matches.append((found.start(), name))
+    return [name for _, name in sorted(matches)]
+
+
+def _explicit_removed_components(user_text: str) -> set[str]:
+    """Return compute components explicitly removed anywhere in the correction."""
+    text = user_text or ""
+    removed: set[str] = set()
+    for pattern, name in _EXPLICIT_COMPONENT_SPECS:
+        for match in re.finditer(pattern, text, re.IGNORECASE):
+            before = text[max(0, match.start() - 48) : match.start()]
+            if _EXPLICIT_REMOVE_BEFORE.search(before):
+                removed.add(name)
+                break
+    return removed
+
+
+def _explicit_kept_components(user_text: str) -> list[str]:
+    """Return compute components the correction explicitly says to preserve."""
+    text = user_text or ""
+    removed = _explicit_removed_components(text)
+    kept: list[tuple[int, str]] = []
+    for pattern, name in _EXPLICIT_COMPONENT_SPECS:
+        if name in removed:
+            continue
+        for match in re.finditer(pattern, text, re.IGNORECASE):
+            before = text[max(0, match.start() - 48) : match.start()]
+            after = text[match.end() : match.end() + 32]
+            remove_before = _EXPLICIT_REMOVE_BEFORE.search(before)
+            keep_before = re.search(
+                r"(?i)\b(?:keep|kept|leave|preserve|retain)\s+(?:the\s+)?"
+                r"(?:existing\s+)?$",
+                before,
+            )
+            keep_after = re.search(
+                r"(?i)^\s*(?:unchanged|as[- ]is|in\s+place|preserved)\b",
+                after,
+            )
+            keeps_property = re.search(r"^\s*['’]s\b", after)
+            if not remove_before and not keeps_property and (keep_before or keep_after):
+                kept.append((match.start(), name))
+                break
+    return [name for _, name in sorted(kept)]
+
+
+def reconcile_explicit_plan_facts(
+    todos: list[Todo] | None, user_text: str
+) -> list[Todo]:
+    """Make explicit user names, coordinates, and edge directions authoritative."""
+    out = [dict(todo) for todo in todos or []]
+    replacement_components = _explicit_replacement_components(user_text)
+    if replacement_components:
+        kept_components = _explicit_kept_components(user_text)
+        stale_compute = {
+            _norm_component_name(parsed[0])
+            for todo in out
+            if (parsed := parse_add_todo(str(todo.get("title") or ""))) is not None
+            and _REPLACEABLE_COMPUTE.search(parsed[0])
+            and not any(
+                _same_component_name(parsed[0], replacement)
+                for replacement in replacement_components
+            )
+            and not any(
+                _same_component_name(parsed[0], kept)
+                for kept in kept_components
+            )
+        }
+
+        def stale(todo: Todo) -> bool:
+            title = str(todo.get("title") or "")
+            parsed = parse_add_todo(title)
+            if parsed and _norm_component_name(parsed[0]) in stale_compute:
+                return True
+            pair = connect_title_names(title)
+            return bool(
+                pair
+                and (
+                    _norm_component_name(pair[0]) in stale_compute
+                    or _norm_component_name(pair[1]) in stale_compute
+                )
+            )
+
+        out = [todo for todo in out if not stale(todo)]
+    adds, connects = _explicit_plan_facts(user_text)
+    for name, x, y in adds:
+        replacement = f"Add {name} at {x:g},{y:g}"
+        found = _unique_best_index(
+            [
+                (_component_name_score(parsed[0], name), index)
+                for index, todo in enumerate(out)
+                if (parsed := parse_add_todo(str(todo.get("title") or "")))
+            ]
+        )
+        if found is not None:
+            out[found] = {**out[found], "title": replacement}
+        elif len(out) < MAX_TODOS:
+            connector_index = next(
+                (
+                    index
+                    for index, todo in enumerate(out)
+                    if connect_title_names(str(todo.get("title") or "")) is not None
+                ),
+                len(out),
+            )
+            out.insert(
+                connector_index,
+                {"id": str(len(out) + 1), "title": replacement, "status": "pending"},
+            )
+    for name in replacement_components:
+        if any(
+            _same_component_name(parsed[0], name)
+            for todo in out
+            if (parsed := parse_add_todo(str(todo.get("title") or ""))) is not None
+        ):
+            continue
+        connector_index = next(
+            (
+                index
+                for index, todo in enumerate(out)
+                if connect_title_names(str(todo.get("title") or "")) is not None
+            ),
+            len(out),
+        )
+        out.insert(
+            connector_index,
+            {"id": str(len(out) + 1), "title": f"Add {name}", "status": "pending"},
+        )
+    if len(replacement_components) >= 2:
+        implied = f"Connect {replacement_components[0]} to {replacement_components[1]}"
+        if not any(
+            str(todo.get("title") or "").strip().lower() == implied.lower()
+            for todo in out
+        ) and len(out) < MAX_TODOS:
+            out.append(
+                {"id": str(len(out) + 1), "title": implied, "status": "pending"}
+            )
+    for left, right in connects:
+        replacement = f"Connect {left} to {right}"
+        found = _unique_best_index(
+            [
+                (
+                    _connector_match_score(pair, left, right),
+                    index,
+                )
+                for index, todo in enumerate(out)
+                if (pair := connect_title_names(str(todo.get("title") or "")))
+            ]
+        )
+        if found is not None:
+            out[found] = {**out[found], "title": replacement}
+        elif len(out) < MAX_TODOS:
+            out.append(
+                {"id": str(len(out) + 1), "title": replacement, "status": "pending"}
+            )
+    return out[:MAX_TODOS]
+
+
 def trust_zone_labels_for_plan(
     todos: list[Todo] | None,
     *,
@@ -2400,6 +2683,7 @@ def preflight_plan_layout(
     diagram: dict[str, Any] | None,
     *,
     replace: bool = False,
+    user_text: str = "",
 ) -> list[Todo]:
     """Resolve Add coordinates with the same spacing rules used by execution."""
     if replace:
@@ -2418,6 +2702,33 @@ def preflight_plan_layout(
         for item in planned.get("items") or []
         if str(item.get("name") or "").strip()
     }
+    explicit_adds, _ = _explicit_plan_facts(user_text)
+    planned_names = {
+        _norm_component_name(parsed[0])
+        for todo in todos or []
+        if (parsed := parse_add_todo(str(todo.get("title") or ""))) is not None
+    }
+    reserved: dict[str, tuple[str, float, float]] = {}
+    for name, x, y in explicit_adds:
+        if _norm_component_name(name) not in planned_names:
+            continue
+        try:
+            planned, _ = diagram_ops.add_item(
+                planned,
+                name,
+                "server",
+                "Explicit user position reserved during layout preflight.",
+                x,
+                y,
+            )
+        except (ValueError, TypeError, KeyError, IndexError):
+            continue
+        actual = _planned_item_tile(planned, name)
+        reserved[_norm_component_name(name)] = (
+            name,
+            actual[0] if actual is not None else x,
+            actual[1] if actual is not None else y,
+        )
     for todo in todos or []:
         next_todo: Todo = dict(todo)
         parsed = parse_add_todo(str(todo.get("title") or ""))
@@ -2425,6 +2736,13 @@ def preflight_plan_layout(
             out.append(next_todo)
             continue
         name, x, y = parsed
+        protected = reserved.get(_norm_component_name(name))
+        if protected is not None:
+            exact_name, exact_x, exact_y = protected
+            next_todo["title"] = f"Add {exact_name} at {exact_x:g},{exact_y:g}"
+            known.add(exact_name.lower())
+            out.append(next_todo)
+            continue
         if not name or name.lower() in known:
             out.append(next_todo)
             continue
@@ -2494,17 +2812,68 @@ def sanitize_todos(
                 push(extra)
             continue
         push(todo)
-    return out
+    return reconcile_explicit_plan_facts(out, user_full)
 
 
 _STORE_NAME = re.compile(r"(?i)\b(postgres|postgresql|rds|mysql|aurora|sql|db)\b")
+_PRIMARY_STORE_NAME = re.compile(
+    r"(?i)\b(?:postgres|postgresql|rds|mysql|aurora|sql|database|db|"
+    r"dynamodb|mongodb|cosmos(?:\s+db)?|firestore)\b"
+)
+_REPLACE_PRIMARY_STORE = re.compile(
+    r"(?i)\b(?:"
+    r"replace|instead\s+of|switch|migrate|violat\w*|"
+    r"(?:change|correct)\b.{0,80}\bto\s+use"
+    r")\b"
+)
+
+
+def replaces_primary_store(user_text: str) -> bool:
+    return bool(_REPLACE_PRIMARY_STORE.search(user_text or ""))
 
 
 def merge_plan_todos(
-    existing: list[Todo] | None, extra: list[Todo] | None
+    existing: list[Todo] | None,
+    extra: list[Todo] | None,
+    *,
+    replace_conflicting_stores: bool = False,
 ) -> list[Todo]:
     out: list[Todo] = []
     seen: set[str] = set()
+
+    replacement_stores = [
+        parsed[0]
+        for todo in extra or []
+        if replace_conflicting_stores
+        and (parsed := parse_add_todo(str(todo.get("title") or ""))) is not None
+        and _PRIMARY_STORE_NAME.search(parsed[0])
+        and "audit" not in parsed[0].lower()
+    ]
+    conflicting_stores = {
+        _norm_component_name(parsed[0])
+        for todo in existing or []
+        if replacement_stores
+        and (parsed := parse_add_todo(str(todo.get("title") or ""))) is not None
+        and _PRIMARY_STORE_NAME.search(parsed[0])
+        and not any(
+            _norm_component_name(parsed[0]) == _norm_component_name(new)
+            for new in replacement_stores
+        )
+    }
+
+    def conflicts_with_replacement(todo: Todo) -> bool:
+        title = str(todo.get("title") or "")
+        parsed = parse_add_todo(title)
+        if parsed and _norm_component_name(parsed[0]) in conflicting_stores:
+            return True
+        pair = connect_title_names(title)
+        return bool(
+            pair
+            and (
+                _norm_component_name(pair[0]) in conflicting_stores
+                or _norm_component_name(pair[1]) in conflicting_stores
+            )
+        )
 
     def push(todo: Todo) -> None:
         title = (todo.get("title") or "").strip()
@@ -2521,7 +2890,8 @@ def merge_plan_todos(
         )
 
     for todo in existing or []:
-        push(todo)
+        if not conflicts_with_replacement(todo):
+            push(todo)
     existing_adds: list[str] = []
     for todo in out:
         match = _ADD_TITLE.match((todo.get("title") or "").strip())
@@ -2627,15 +2997,61 @@ def execute_phase_summary(todos: list[Todo] | None) -> str:
     return "Working on your question"
 
 
+_MODEL_WORD_THEN_NUM = re.compile(
+    r"(?i)\b(about|around|at|for|from|your|with|option|to|sends?|retains?|"
+    r"keeps?|keeping|serves?|steady|sustained|bursts?|the)(\d)"
+)
+_MODEL_LETTER_THEN_SCALE = re.compile(r"(?i)([a-z])(\d+\s*k\b)")
+_CONNECT_ENDPOINT_COORD = re.compile(
+    r"(?i)\s+at\s+[-+]?\d+(?:\.\d+)?\s*,\s*[-+]?\d+(?:\.\d+)?\s*$"
+)
+_ADD_COORD_CHAIN = re.compile(
+    r"(?i)^add\s+(.+?)\s+at\s+([-+]?\d+(?:\.\d+)?)\s*,\s*"
+    r"([-+]?\d+(?:\.\d+)?)(?:\s+at\s+[-+]?\d+(?:\.\d+)?\s*,\s*"
+    r"[-+]?\d+(?:\.\d+)?)+\s*$"
+)
+
+
+def _readable_model_text(value: Any) -> str:
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    text = _MODEL_WORD_THEN_NUM.sub(r"\1 \2", text)
+    return _MODEL_LETTER_THEN_SCALE.sub(r"\1 \2", text)
+
+
+def _canonical_model_todo_title(value: Any) -> str:
+    title = _readable_model_text(value)
+    add_chain = _ADD_COORD_CHAIN.match(title)
+    if add_chain:
+        return f"Add {add_chain.group(1).strip()} at {add_chain.group(2)},{add_chain.group(3)}"
+    pair = connect_title_names(title)
+    if pair is None:
+        return title
+    left = _CONNECT_ENDPOINT_COORD.sub("", pair[0]).strip()
+    right = _CONNECT_ENDPOINT_COORD.sub("", pair[1]).strip()
+    if not left or not right:
+        return title
+    return f"Connect {left} to {right}"
+
+
+def _clip_model_text(value: Any, limit: int) -> str:
+    text = _readable_model_text(value)
+    if len(text) <= limit:
+        return text
+    clipped = text[: max(1, limit - 1)].rstrip()
+    if " " in clipped:
+        clipped = clipped.rsplit(" ", 1)[0].rstrip(" ,.;:-")
+    return clipped + "…"
+
+
 def _string_list(value: Any, *, limit: int = 6) -> list[str]:
     if isinstance(value, str):
-        text = value.strip()
+        text = _readable_model_text(value)
         return [text] if text else []
     if not isinstance(value, list):
         return []
     out: list[str] = []
     for item in value:
-        text = str(item).strip() if item is not None else ""
+        text = _readable_model_text(item) if item is not None else ""
         if text:
             out.append(text)
         if len(out) >= limit:
@@ -2648,7 +3064,7 @@ def _option_todos(raw: Any, *, user_text: str, limit: int = MAX_TODOS) -> list[T
     user_dump = (user_text or "").strip()[:80]
     out: list[Todo] = []
     for todo in parsed:
-        title = (todo.get("title") or "").strip()
+        title = _canonical_model_todo_title(todo.get("title"))
         if not title or title == user_dump:
             continue
         cleaned = _board_edit_todo(len(out) + 1, title)
@@ -2666,6 +3082,128 @@ def _placement_class(placement: str | None) -> str:
     return "aws"
 
 
+_POSTGRES_REQUIREMENT = re.compile(r"(?i)\b(?:postgres|postgresql)\b")
+_AUDIT_YEARS = re.compile(
+    r"(?i)(?:\baudit\b.{0,48}?\b(\d+)\s*[- ]?years?\b|"
+    r"\b(\d+)\s*[- ]?years?\b.{0,48}?\baudit\b)"
+)
+_RPS_BURST = re.compile(
+    r"(?i)\b(\d[\d,]*)\s*(?:requests?\s+per\s+second|rps)\b"
+    r".{0,64}?\bbursts?\s+(?:up\s+)?to\s+(\d[\d,]*)\b"
+)
+_ONE_AWS_EU_REGION = re.compile(
+    r"(?i)\b(?:aws\s+in\s+one|one\s+aws)\s+eu\s+region\b"
+)
+_FALLBACK_STORE = re.compile(r"(?i)\b(?:dynamodb|rds)(?!\s+postgresql)\b")
+_K8S_REFERENCE = re.compile(r"(?i)\b(?:kubernetes|k8s|eks|gke|aks)\b")
+
+
+def _fallback_constraint_context(
+    user_text: str, messages: list[Any] | None
+) -> str:
+    return "\n".join([*_user_texts(messages), user_text or ""])
+
+
+def _constrain_fallback_option(
+    option: ChoiceOption,
+    *,
+    placement: str,
+    context: str,
+) -> ChoiceOption:
+    """Carry explicit hard requirements into deterministic proposal fallbacks."""
+    copied: ChoiceOption = {
+        **option,
+        "tradeoffs": list(option.get("tradeoffs") or []),
+        "zones": list(option.get("zones") or []),
+        "todos": [dict(todo) for todo in option.get("todos") or []],
+    }
+    if placement != "aws":
+        return copied
+
+    needs_postgres = bool(_POSTGRES_REQUIREMENT.search(context))
+    audit_match = _AUDIT_YEARS.search(context)
+    rps_match = _RPS_BURST.search(context)
+    one_eu_region = bool(_ONE_AWS_EU_REGION.search(context))
+    audit_years = next(
+        (group for group in (audit_match.groups() if audit_match else ()) if group),
+        "",
+    )
+
+    def rewrite_store(text: str) -> str:
+        if not needs_postgres:
+            return text
+        return _FALLBACK_STORE.sub("RDS PostgreSQL", text)
+
+    def rewrite_description(text: str) -> str:
+        rewritten = rewrite_store(text)
+        if constraint_ban(context) & _K8S_TOKENS:
+            rewritten = _K8S_REFERENCE.sub("cluster orchestration", rewritten)
+        return rewritten
+
+    copied["summary"] = rewrite_description(str(copied.get("summary") or ""))
+    copied["tradeoffs"] = [
+        rewrite_description(str(item)) for item in copied.get("tradeoffs") or []
+    ]
+    todos: list[Todo] = []
+    for todo in copied.get("todos") or []:
+        todos.append({**todo, "title": rewrite_store(str(todo.get("title") or ""))})
+
+    source = ""
+    if needs_postgres:
+        for todo in todos:
+            pair = connect_title_names(str(todo.get("title") or ""))
+            if pair and _norm_component_name(pair[1]) == _norm_component_name(
+                "RDS PostgreSQL"
+            ):
+                source = pair[0]
+                break
+    if audit_years and not any(
+        "s3 glacier audit store" in str(todo.get("title") or "").lower()
+        for todo in todos
+    ):
+        if not source:
+            planned = [
+                parsed[0]
+                for todo in todos
+                if (parsed := parse_add_todo(str(todo.get("title") or ""))) is not None
+                and not _STORE_NAME.search(parsed[0])
+            ]
+            source = planned[-1] if planned else "Application"
+        if len(todos) < MAX_TODOS:
+            todos.append(
+                {
+                    "id": str(len(todos) + 1),
+                    "title": "Add S3 Glacier Audit Store at 6,4",
+                    "status": "pending",
+                }
+            )
+        if len(todos) < MAX_TODOS:
+            todos.append(
+                {
+                    "id": str(len(todos) + 1),
+                    "title": f"Connect {source} to S3 Glacier Audit Store",
+                    "status": "pending",
+                }
+            )
+    copied["todos"] = todos
+
+    constraints: list[str] = []
+    if needs_postgres:
+        constraints.append("PostgreSQL")
+    if audit_years:
+        constraints.append(f"{audit_years}-year audit retention")
+    if rps_match:
+        constraints.append(
+            f"{rps_match.group(1)} RPS with bursts to {rps_match.group(2)} RPS"
+        )
+    if one_eu_region:
+        constraints.append("one AWS EU region")
+    if constraints:
+        summary = str(copied.get("summary") or "").rstrip(". ")
+        copied["summary"] = f"{summary}. Hard constraints: {'; '.join(constraints)}."
+    return copied
+
+
 def fallback_options(
     *,
     exclude: list[str] | None = None,
@@ -2674,24 +3212,30 @@ def fallback_options(
     messages: list[Any] | None = None,
 ) -> list[ChoiceOption]:
     klass = _placement_class(placement)
+    constraint_context = _fallback_constraint_context(user_text, messages)
     primary = [_canned_option(1, klass), _canned_option(2, klass), _canned_option(3, klass)]
     alt = [
         _alt_canned_option(1, klass),
         _alt_canned_option(2, klass),
         _alt_canned_option(3, klass),
     ]
+    supplemental = [_supplemental_aws_option()] if klass == "aws" else []
     excluded = {title.strip().lower() for title in (exclude or []) if title and title.strip()}
     banned = constraint_ban_from_messages(messages, extra=user_text)
     picked: list[ChoiceOption] = []
     seen: set[str] = set()
-    for option in primary + alt:
+    for option in primary + alt + supplemental:
         title = (option.get("title") or "").strip().lower()
         if not title or title in seen or title in excluded:
             continue
         if option_hits_ban(option, banned):
             continue
         seen.add(title)
-        copied = dict(option)
+        copied = _constrain_fallback_option(
+            option,
+            placement=klass,
+            context=constraint_context,
+        )
         copied["key"] = len(picked) + 1
         picked.append(copied)  # type: ignore[arg-type]
         if len(picked) == 3:
@@ -2811,6 +3355,32 @@ def _alt_aws_option(key: int) -> ChoiceOption:
             {"id": "5", "title": "Connect ALB to EC2 App", "status": "pending"},
             {"id": "6", "title": "Connect EC2 App to RDS", "status": "pending"},
             {"id": "7", "title": "Connect EC2 App to Redis", "status": "pending"},
+        ],
+    }
+
+
+def _supplemental_aws_option() -> ChoiceOption:
+    return {
+        "id": "elastic-beanstalk-rds",
+        "key": 1,
+        "title": "Elastic Beanstalk with RDS",
+        "summary": (
+            "CloudFront and an ALB front an Elastic Beanstalk application, with RDS "
+            "as the managed data store."
+        ),
+        "tradeoffs": [
+            "A conventional deployment model with lower platform work than raw EC2.",
+            "Less runtime control than ECS, but familiar scaling and rollback mechanics.",
+        ],
+        "zones": ["Public edge", "App", "Data"],
+        "todos": [
+            {"id": "1", "title": "Add CloudFront at -8,4", "status": "pending"},
+            {"id": "2", "title": "Add ALB at -4,0", "status": "pending"},
+            {"id": "3", "title": "Add Elastic Beanstalk at 0,0", "status": "pending"},
+            {"id": "4", "title": "Add RDS at 6,-4", "status": "pending"},
+            {"id": "5", "title": "Connect CloudFront to ALB", "status": "pending"},
+            {"id": "6", "title": "Connect ALB to Elastic Beanstalk", "status": "pending"},
+            {"id": "7", "title": "Connect Elastic Beanstalk to RDS", "status": "pending"},
         ],
     }
 
@@ -2943,10 +3513,12 @@ def parse_options(
             break
         if not isinstance(item, dict):
             continue
-        title = str(item.get("title") or item.get("name") or "").strip()
+        title = _readable_model_text(item.get("title") or item.get("name"))
         if title and title.lower() in excluded:
             continue
-        summary = str(item.get("summary") or item.get("description") or "").strip()
+        summary = _readable_model_text(
+            item.get("summary") or item.get("description")
+        )
         if option_hits_ban({"title": title, "summary": summary}, banned):
             continue
         tradeoffs = _string_list(item.get("tradeoffs") or item.get("trade_offs"), limit=6)
@@ -2991,8 +3563,8 @@ def parse_options(
             {
                 "id": option_id,
                 "key": int(key),
-                "title": title[:80],
-                "summary": summary[:280],
+                "title": _clip_model_text(title, 80),
+                "summary": _clip_model_text(summary, 280),
                 "tradeoffs": tradeoffs,
                 "zones": zones,
                 "todos": todos,

@@ -49,6 +49,7 @@ Never mention a drawing limit, tool-call cap, or "12 steps". Never say Done.
 
 If the board is empty and there were no board-edit todos (greeting, chitchat, off-topic), answer the user in one sentence: greet back, or reply to the weather/game/thanks. Never say you only edit this architecture board. Never say you cannot help with X but you can edit this architecture board. Never mention a partial architecture, drawing limit, or tools.
 If intent is chitchat (weather, thanks, lunch, hello, bye, never mind, game last night) on an empty OR filled board, reply in one short natural sentence. Do not mention keeping or replacing the board. Do not list components. Do not say you only edit this architecture board.
+If the user asks for a constraint, requirement, or decision recap, summarize the retained requirements in one or two sentences. Do not mutate the board or imply that pending architecture choices were cleared.
 If they rejected a design (don't like this, none of these, cheaper, another, option N) and have not confirmed Update this board, never say you only edit this architecture board. Treat it as design feedback.
 If they confirmed Update this board, or intent is update or declutter, do not list alternative architectures. Speak Kept {brief title} and any delta (or that you spread the existing nodes). Never a numbered trio.
 If they confirmed a wipe, speak that the board is empty now. If they declined a wipe, speak that you kept the board.
@@ -65,7 +66,10 @@ If work stopped early or the board is incomplete, say so in one short clause.
 
 _ADD_TODO = re.compile(r"(?i)^add\s+(.+?)(?:\s+at\s+[-+]?\d|\s*$)")
 _LETTER_THEN_SCALE = re.compile(r"(?i)([a-z])(\d+\s*k\b)")
-_WORD_THEN_NUM = re.compile(r"(?i)\b(at|for|from|your|with|option)(\d)")
+_WORD_THEN_NUM = re.compile(
+    r"(?i)\b(about|around|at|for|from|your|with|option|to|sends?|retains?|"
+    r"keeps?|keeping|serves?|steady|sustained|bursts?|the)(\d)"
+)
 _DIGIT_THEN_I = re.compile(r"(\d)(I['\u2019])")
 
 

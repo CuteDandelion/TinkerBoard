@@ -58,6 +58,26 @@ def test_go_messages_drops_tool_calls() -> None:
     assert all("tool_calls" not in row for row in out)
 
 
+def test_apply_plan_todos_keeps_data_s3_distinct_from_audit_store() -> None:
+    diagram, _ = add_item(empty_model(), "S3", "aws-s3", "data", 0, 0)
+
+    result = apply_plan_todos(
+        diagram,
+        [
+            {
+                "id": "1",
+                "title": "Add S3 Glacier Audit Store at 4,4",
+                "status": "pending",
+            }
+        ],
+    )
+
+    assert {item["name"] for item in result["items"]} == {
+        "S3",
+        "S3 Glacier Audit Store",
+    }
+
+
 _FILLER = (
     "CloudFront caches photos at the edge with S3 origin, Cognito auth, and ECR images. "
 )
@@ -92,7 +112,6 @@ def test_compact_go_messages_keeps_full_spoken_thread() -> None:
         {"role": "assistant", "content": "Drawing Containers on ECS"},
         {"role": "user", "content": latest},
     ]
-    raw = go_messages(messages)
     compact = compact_go_messages(
         messages,
         brief=_COMPACT_BRIEF,

@@ -890,6 +890,52 @@ test('plan preview on surgical shows Confirm, composer stays enabled, Escape can
   expect(after).toBe(before)
 })
 
+test('plan preview renders duplicate todo ids without React key errors', async ({ page }) => {
+  const consoleErrors: string[] = []
+  page.on('console', (message) => {
+    if (message.type() === 'error') {
+      consoleErrors.push(message.text())
+    }
+  })
+  await page.goto('/')
+  await page.evaluate(() => localStorage.clear())
+  await page.reload()
+  await page.waitForSelector('.isoflow-host')
+  const duplicateIdTodos = [
+    { id: '1', title: 'Search icons for API Gateway', status: 'pending' },
+    { id: '1', title: 'Add API Gateway at -4,0', status: 'pending' },
+  ]
+  await page.route('**/api/chat/stream', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: sseBody([
+        { event: 'phase', data: { phase: 'plan', summary: 'Adding API Gateway' } },
+        { event: 'todos', data: { todos: duplicateIdTodos } },
+        {
+          event: 'choices',
+          data: {
+            options: [
+              {
+                ...PLAN_CHOICES[0],
+                todos: duplicateIdTodos,
+              },
+            ],
+          },
+        },
+        { event: 'done', data: { await: 'choice' } },
+      ]),
+    })
+  })
+
+  await page.getByPlaceholder('Ask the board…').fill('Add API Gateway.')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.locator('.todo-item')).toHaveCount(2)
+  await expect(page.getByText('Search icons for API Gateway')).toBeVisible()
+  await expect(page.getByText('Add API Gateway at -4,0')).toBeVisible()
+  expect(consoleErrors.filter((line) => line.includes('same key'))).toEqual([])
+})
+
 test('plan preview typed revise does not mutate and composer stays enabled', async ({
   page,
 }) => {
@@ -1411,6 +1457,8 @@ test('inspector is hidden until opened and shows context thought and trace', asy
             tokens_in: 32000,
             tokens_out: 800,
             window: 32000 / 128000,
+            conversation_tokens: 24000,
+            conversation_window: 24000 / 128000,
             call_count: 2,
             run_tokens_in: 48000,
             run_tokens_out: 1200,
@@ -1467,7 +1515,10 @@ test('inspector is hidden until opened and shows context thought and trace', asy
     'Peak this run: 32,000 / 128,000 (25.0%)',
   )
   await expect(page.locator('[data-inspector-context]')).toContainText(
-    'Run total: 48,000 in · 1,200 out',
+    'Retained conversation: 24,000 / 128,000 (18.8%)',
+  )
+  await expect(page.locator('[data-inspector-context]')).toContainText(
+    'This turn total: 48,000 in · 1,200 out',
   )
   await expect(page.locator('[data-inspector-context]')).toContainText(
     'Current output: 800 tokens',
@@ -1602,6 +1653,65 @@ test('inspector labels a no-model turn as a request estimate', async ({ page }) 
   await expect(page.locator('[data-inspector-context]')).toContainText('Request estimate')
   await expect(page.locator('[data-inspector-context]')).not.toContainText('Current call')
   await expect(page.locator('[data-inspector-context]')).not.toContainText('Run total')
+})
+
+test('inspector separates retained conversation growth from varying model calls', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await page.evaluate(() => localStorage.clear())
+  await page.reload()
+  await page.waitForSelector('.isoflow-host')
+  await page.getByRole('button', { name: 'Inspector' }).click()
+
+  let turn = 0
+  await page.route('**/api/chat/stream', async (route) => {
+    turn += 1
+    const current = turn === 1 ? 846 : 721
+    const retained = turn === 1 ? 300 : 550
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: sseBody([
+        { event: 'token', data: { text: `Reply ${turn}.` } },
+        {
+          event: 'debug',
+          data: {
+            tokens_in: current,
+            tokens_out: 20,
+            conversation_tokens: retained,
+            conversation_window: retained / 128000,
+            call_count: 1,
+            run_tokens_in: current,
+            run_tokens_out: 20,
+            peak_tokens_in: current,
+            slices: {
+              system: { tokens: 500, percent: 60, est: true },
+              history: { tokens: retained, percent: 40, est: true },
+            },
+          },
+        },
+        { event: 'done', data: { tokens_in: current, tokens_out: 20 } },
+      ]),
+    })
+  })
+
+  await page.getByPlaceholder('Ask the board…').fill('first turn')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.locator('[data-inspector-window]')).toContainText('846 / 128,000')
+  await expect(page.locator('[data-inspector-context]')).toContainText(
+    'Retained conversation: 300 / 128,000',
+  )
+
+  await page.getByPlaceholder('Ask the board…').fill('second turn')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.locator('[data-inspector-window]')).toContainText('721 / 128,000')
+  await expect(page.locator('[data-inspector-context]')).toContainText(
+    'Retained conversation: 550 / 128,000',
+  )
+  await expect(page.locator('[data-inspector-context]')).toContainText(
+    'Current call varies by phase; retained conversation grows with the saved thread.',
+  )
 })
 
 test('terminal stream error stays prominent and never logs completion', async ({ page }) => {

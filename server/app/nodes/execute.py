@@ -474,6 +474,11 @@ def _named_item(model: dict[str, Any], name: str) -> dict[str, Any] | None:
             return item
     for item in items:
         have = _norm_name(str(item.get("name") or ""))
+        storage_roles = {"audit", "glacier", "archive", "immutable"}
+        if bool(storage_roles & set(want.split())) != bool(
+            storage_roles & set(have.split())
+        ):
+            continue
         if want and have and (want in have or have in want):
             return item
     tokens = set(want.split())

@@ -53,6 +53,20 @@ PHOTO = (
 YOU_PICK_SPECIFIED = (
     "you pick — mixed on-prem PACS plus one cheap EU cloud, no k8s, ~40 concurrent"
 )
+VET_PLATFORM = (
+    "We need a production-ready EU-hosted appointment platform for 20 veterinary "
+    "clinics. It serves about 200 requests per second with bursts to 600, stores "
+    "customer and appointment data in PostgreSQL, keeps audit logs for 7 years, "
+    "uses AWS in one EU region, and must not use Kubernetes. Before drawing, "
+    "propose three architectures and remember every constraint."
+)
+VET_PLATFORM_REVISION = (
+    "This plan still violates the PostgreSQL requirement and omits the 7-year "
+    "audit path. Revise option 1 to use API Gateway and Lambda with RDS "
+    "PostgreSQL, plus a durable audit-log store with 7-year retention. Keep AWS "
+    "in one EU region, no Kubernetes, and preserve the 200 RPS / 600 burst "
+    "requirement. Show the corrected plan before drawing."
+)
 _TODOS = [{"id": "1", "title": "Add HAProxy at -4,0", "status": "pending"}]
 APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 BANNED_AGENT_NAMES = {"create_agent", "create_react_agent"}
@@ -208,6 +222,53 @@ def test_typed_revise_at_preview_does_not_execute() -> None:
         intent="surgical",
         plan_approved=False,
     )
+    assert after_start(state) == "plan"
+    assert after_plan(state) == "await_choice"
+
+
+@pytest.mark.parametrize(
+    "revision",
+    [
+        VET_PLATFORM_REVISION,
+        "Option 1 needs revision: use RDS PostgreSQL and show the plan first.",
+        "Change option 1 to use RDS PostgreSQL and show the plan first.",
+        "Make option 1 use RDS PostgreSQL and show the plan first.",
+        "For option 1, use PostgreSQL instead.",
+        "Option 1 has to use PostgreSQL.",
+        "Option 1 — replace DynamoDB with PostgreSQL.",
+        "I need option 1 revised to use PostgreSQL.",
+        "Use option 1: replace DynamoDB with PostgreSQL.",
+    ],
+)
+def test_plan_revision_mentioning_option_one_does_not_approve_stale_plan(
+    revision: str,
+) -> None:
+    """A design reference inside revision prose is not a confirmation click."""
+    todos = [
+        {"id": "1", "title": "Add API Gateway at -4,0", "status": "pending"},
+        {"id": "2", "title": "Add Lambda at 0,0", "status": "pending"},
+        {"id": "3", "title": "Add DynamoDB at 6,-4", "status": "pending"},
+    ]
+    history = [
+        {"role": "user", "content": VET_PLATFORM},
+        {"role": "assistant", "content": "Pick a design"},
+        {"role": "user", "content": "Use option 1."},
+        {
+            "role": "assistant",
+            "content": "Here is what I would change — confirm to draw.",
+        },
+        {"role": "user", "content": revision},
+    ]
+    state = _initial_state(
+        history,
+        EMPTY,
+        options=plan_approval_options(todos),
+        intent="surgical",
+    )
+
+    assert state["choice"] is None
+    assert state["plan_approved"] is False
+    assert state["diagram"] == EMPTY
     assert after_start(state) == "plan"
     assert after_plan(state) == "await_choice"
 

@@ -105,6 +105,7 @@ def _debug_payload(
     brief_tokens: int | None = None,
     options_tokens: int | None = None,
     thought_tokens: int | None = None,
+    conversation_tokens: int | None = None,
     usage: dict[str, Any] | None = None,
     run_usage: dict[str, Any] | None = None,
     model_calls: list[dict[str, int]] | None = None,
@@ -147,6 +148,11 @@ def _debug_payload(
             payload["window"] = min(1.0, tokens_in / CONTEXT_WINDOW_TOKENS)
         if isinstance(tokens_out, int) and tokens_out >= 0:
             payload["tokens_out"] = tokens_out
+    if isinstance(conversation_tokens, int) and conversation_tokens >= 0:
+        payload["conversation_tokens"] = conversation_tokens
+        payload["conversation_window"] = min(
+            1.0, conversation_tokens / CONTEXT_WINDOW_TOKENS
+        )
     if run_usage:
         for source, target in (
             ("call_count", "call_count"),
@@ -253,6 +259,11 @@ def _awaiting_choice(state: BoardState) -> bool:
 
 
 def after_plan(state: BoardState) -> Literal["execute", "finish", "await_choice", "propose"]:
+    if (
+        str(state.get("intent") or "").strip().lower() == "chitchat"
+        and not open_todos(list(state.get("todos") or []))
+    ):
+        return "finish"
     if _awaiting_choice(state):
         return "await_choice"
     if open_todos(list(state.get("todos") or [])):
@@ -559,7 +570,8 @@ def _initial_state(
     parsed: list[ChoiceOption] = coerce_client_options(
         options, user_text=user, brief=parsed_brief
     )
-    picked = choice if choice in (1, 2, 3) else None
+    explicit_choice = choice in (1, 2, 3)
+    picked = choice if explicit_choice else None
     replace_approved = False
     plan_approved = False
     todos: list[Todo] = empty_todos
@@ -571,8 +583,6 @@ def _initial_state(
             picked = inferred
         elif is_wipe_gate(parsed) and prefer_wipe_key(user) in (1, 2):
             picked = prefer_wipe_key(user)
-        elif inferred == 1 and is_plan_gate(parsed):
-            picked = 1
         elif (
             inferred in (1, 2, 3)
             and not parsed
@@ -586,7 +596,7 @@ def _initial_state(
         parsed = []
     elif is_plan_gate(parsed):
         todos = plan_todos_from_options(parsed)
-        if picked == 1 or is_plan_agreement(user):
+        if (explicit_choice and picked == 1) or is_plan_agreement(user):
             plan_approved = True
         else:
             picked = None
@@ -776,6 +786,8 @@ async def stream_chat(
         parsed_options = coerce_client_options(
             options, user_text=user, brief=parsed_brief
         )
+        conversation_tokens = estimate_tokens(go_messages(history))
+
         def snapshot() -> dict[str, Any]:
             usage = last_llm_usage()
             run_usage = llm_run_usage()
@@ -788,6 +800,7 @@ async def stream_chat(
                     history_tokens=mix["history"],
                     diagram_tokens=mix["diagram"] or None,
                     thought_tokens=mix["thought"] or None,
+                    conversation_tokens=conversation_tokens,
                     usage=usage,
                     run_usage=run_usage,
                     model_calls=model_calls,
@@ -796,6 +809,7 @@ async def stream_chat(
             return _debug_payload(
                 history_tokens=estimate_tokens(go_messages(history)),
                 diagram_tokens=estimate_tokens(diagram_ops.to_compact(session.model)),
+                conversation_tokens=conversation_tokens,
                 usage=usage,
                 run_usage=run_usage,
                 model_calls=model_calls,

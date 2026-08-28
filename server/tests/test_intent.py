@@ -15,6 +15,7 @@ from app.nodes.common import (
     architecture_brief,
     brief_from_option,
     coerce_brief,
+    fallback_options,
     infer_placement,
     is_architecture_specified,
     is_non_board_request,
@@ -187,6 +188,12 @@ def test_reject_empty_board_reproposes() -> None:
     user = "none of these"
     assert is_reject_or_another(user) is True
     assert after_start(_state(user)) == "propose"
+
+
+def test_suggest_more_rejects_current_architecture_cards() -> None:
+    user = "Suggest more."
+    assert is_reject_or_another(user) is True
+    assert after_start(_state(user, options=fallback_options())) == "propose"
 
 
 def test_dislike_filled_board_asks_replace() -> None:
@@ -564,8 +571,24 @@ def test_typed_constraints_are_not_option_keys() -> None:
     assert prefer_option_key("cheaper, stay on AWS") is None
     assert prefer_option_key("cheaper, no Kubernetes") is None
     assert prefer_option_key("no Kubernetes, 10k RPS") is None
+    assert prefer_option_key("Revise option 1 to use PostgreSQL and no Kubernetes") is None
+    assert prefer_option_key("Option 1 needs revision: use PostgreSQL") is None
+    assert prefer_option_key("Change option 1 to use PostgreSQL") is None
+    assert prefer_option_key("Make option 1 use PostgreSQL") is None
     assert is_you_pick("cheaper, stay on AWS") is False
     assert is_reject_or_another("cheaper, stay on AWS") is False
+
+
+def test_must_not_use_kubernetes_does_not_select_option_three() -> None:
+    request = (
+        "Design a production-ready EU-hosted appointment platform for 20 veterinary "
+        "clinics. It should handle 200 RPS with bursts to 600 RPS, use PostgreSQL, "
+        "retain audit logs for 7 years, run in one AWS EU region, and must not use "
+        "Kubernetes. Before drawing, propose three architectures and remember every "
+        "constraint."
+    )
+
+    assert prefer_option_key(request) is None
 
 
 def test_fallback_options_on_prem_class() -> None:
@@ -704,6 +727,35 @@ def test_fallback_options_no_kubernetes_skips_eks() -> None:
     ).lower()
     assert "kubernetes" not in parsed_blob
     assert "eks" not in parsed_blob
+
+
+def test_fallback_options_preserve_explicit_postgres_audit_and_scale_constraints() -> None:
+    request = (
+        "We need a production-ready EU-hosted appointment platform for 20 veterinary "
+        "clinics. It serves about 200 requests per second with bursts to 600, stores "
+        "customer and appointment data in PostgreSQL, keeps audit logs for 7 years, "
+        "uses AWS in one EU region, and must not use Kubernetes. Before drawing, "
+        "propose three architectures and remember every constraint."
+    )
+
+    options = fallback_options(placement="aws", user_text=request)
+
+    assert len(options) == 3
+    for option in options:
+        blob = " ".join(
+            [
+                option["title"],
+                option["summary"],
+                *option["tradeoffs"],
+                *(todo["title"] for todo in option["todos"]),
+            ]
+        ).lower()
+        assert "postgresql" in blob
+        assert "audit" in blob and "7-year" in blob
+        assert "200 rps" in blob and "600" in blob
+        assert "eu region" in blob
+        assert "dynamodb" not in blob
+        assert "kubernetes" not in blob and "eks" not in blob and "k8s" not in blob
 
 
 def test_self_hosted_and_on_premise_are_on_prem() -> None:

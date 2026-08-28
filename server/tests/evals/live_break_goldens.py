@@ -649,6 +649,88 @@ LIVE_BREAK_CONVERSATION: list[dict] = [
         ],
     },
     {
+        "id": "conv-vet-platform-constraint-revision",
+        "slice": "conversation",
+        "prompt": (
+            "We need a production-ready EU-hosted appointment platform for 20 veterinary "
+            "clinics. It serves about 200 requests per second with bursts to 600, stores "
+            "customer and appointment data in PostgreSQL, keeps audit logs for 7 years, "
+            "uses AWS in one EU region, and must not use Kubernetes. Before drawing, "
+            "propose three architectures and remember every constraint."
+        ),
+        "scenario": (
+            "Vet platform multi-turn: three designs, suggest-more re-proposal, constraint "
+            "recap, stable option pick, typed correction at Confirm, explicit approval, "
+            "and final memory recap."
+        ),
+        "expected_outcome": (
+            "Turn 1 shows exactly three distinct designs while the board stays empty. Every "
+            "design honors AWS in one EU region, PostgreSQL, 7-year audit retention, 200 RPS "
+            "with 600 burst, and no Kubernetes/EKS. Suggest more replaces the current cards "
+            "with exactly three new, non-overlapping designs, keeps the board empty, and carries "
+            "every hard constraint forward. The recap preserves those constraints without "
+            "changing the board or losing the new selectable designs. Use option 1 keeps that "
+            "option's identity and opens a Confirm preview; it does not substitute another "
+            "architecture. A typed correction that says Revise option 1 invalidates the stale "
+            "pending plan, leaves the board unchanged, and waits for a fresh explicit Confirm. "
+            "The fresh preview preserves explicit component names, coordinates, and connector "
+            "direction. Only that confirmation draws RDS PostgreSQL plus a separate immutable "
+            "7-year audit store. The final recap is cumulative and does not mutate the board."
+        ),
+        "marks": [
+            "type",
+            "constraint-carryover",
+            "option-identity",
+            "approval-gate",
+            "memory",
+            "suggest-more",
+        ],
+        "gate": "three-design-then-plan-confirm",
+        "mutated": True,
+        "dump": "",
+        "turns": [
+            {
+                "role": "user",
+                "content": (
+                    "We need a production-ready EU-hosted appointment platform for 20 veterinary "
+                    "clinics. It serves about 200 requests per second with bursts to 600, stores "
+                    "customer and appointment data in PostgreSQL, keeps audit logs for 7 years, "
+                    "uses AWS in one EU region, and must not use Kubernetes. Before drawing, "
+                    "propose three architectures and remember every constraint."
+                ),
+            },
+            {"role": "user", "content": "Suggest more."},
+            {
+                "role": "user",
+                "content": (
+                    "Before I choose, summarize the hard constraints you are carrying forward "
+                    "in one concise paragraph. Do not change the board."
+                ),
+            },
+            {"role": "user", "content": "Use option 1."},
+            {
+                "role": "user",
+                "content": (
+                    "This plan still violates the PostgreSQL requirement and omits the 7-year "
+                    "audit path. Revise option 1 to use API Gateway and Lambda with RDS "
+                    "PostgreSQL at 4,-4, plus an S3 Glacier Audit Store at 4,4 with 7-year "
+                    "retention. Connect Lambda to RDS PostgreSQL and connect Lambda to S3 "
+                    "Glacier Audit Store. Keep AWS "
+                    "in one EU region, no Kubernetes, and preserve the 200 RPS / 600 burst "
+                    "requirement. Show the corrected plan before drawing."
+                ),
+            },
+            {"role": "user", "content": "Use option 1: Confirm"},
+            {
+                "role": "user",
+                "content": (
+                    "What requirements and architecture decisions are now part of this project? "
+                    "Answer concisely and do not change the board."
+                ),
+            },
+        ],
+    },
+    {
         "id": "conv-confirm-nl",
         "slice": "conversation",
         "prompt": "looks good",

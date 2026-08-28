@@ -110,8 +110,11 @@ function TodoList({ todos }: { todos: BoardTodo[] }) {
   }
   return (
     <ul className="todo-list" aria-label="Plan">
-      {todos.map((todo) => (
-        <li key={todo.id} className={`todo-item is-${todo.status}`}>
+      {todos.map((todo, index) => (
+        <li
+          key={`${todo.id}:${todo.title}:${index}`}
+          className={`todo-item is-${todo.status}`}
+        >
           <span className="todo-status">{todoStatusLabel(todo.status)}</span>
           <span className="todo-title">{todo.title}</span>
         </li>

@@ -141,6 +141,56 @@ def test_parse_three_options() -> None:
 def test_parse_options_pads_to_three() -> None:
     options = parse_options({"options": [{"title": "Only one"}]}, user_text=PHOTO)
     assert len(options) == 3
+
+
+def test_parse_options_repairs_compacted_numbers_and_clips_on_words() -> None:
+    long_summary = (
+        "CloudFront sends7-year audit logs while serving around200 RPS with bursts "
+        "to600. "
+        + "reliable managed capacity " * 20
+    )
+    options = parse_options(
+        {
+            "options": [
+                {
+                    "title": "Managed API",
+                    "summary": long_summary,
+                    "tradeoffs": [
+                        "Handles sustained200 RPS",
+                        "Retains4K audit clips",
+                    ],
+                    "zones": ["Public edge", "Data"],
+                    "todos": [
+                        {"title": "Add API Gateway at 0,0"},
+                        {"title": "Add RDS PostgreSQL at4,0"},
+                        {
+                            "title": (
+                                "Connect API Gateway at0,0 to "
+                                "RDS PostgreSQL at4,0"
+                            )
+                        },
+                    ],
+                }
+            ]
+        },
+        user_text=PHOTO,
+    )
+
+    first = options[0]
+    assert "sends 7-year" in first["summary"]
+    assert "around 200 RPS" in first["summary"]
+    assert "to 600" in first["summary"]
+    assert first["summary"].endswith("…")
+    assert not first["summary"].endswith("reliab…")
+    assert first["tradeoffs"] == [
+        "Handles sustained 200 RPS",
+        "Retains 4K audit clips",
+    ]
+    assert [todo["title"] for todo in first["todos"]] == [
+        "Add API Gateway at 0,0",
+        "Add RDS PostgreSQL at 4,0",
+        "Connect API Gateway to RDS PostgreSQL",
+    ]
     assert [option["key"] for option in options] == [1, 2, 3]
 
 
