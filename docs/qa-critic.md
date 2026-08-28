@@ -2,6 +2,33 @@
 
 Use this sheet at the end of canvas, chat, and finish. Score from screenshots and a live walk, not from reading the code. Write reports under `docs/qa-reports/`.
 
+## Screenshot evidence protocol
+
+For every material visible change or live-browser QA pass:
+
+1. Capture the applicable journey states in order: initial, selection/approval
+   gate, plan preview, post-approval result, and error/recovery.
+2. Capture desktop and approximately 390px-wide views whenever chat, canvas, or
+   Inspector layout can reflow.
+3. Name files in sequence (`01-empty-desktop.png`,
+   `02-plan-gate-desktop.png`, `03-result-narrow.png`) and store transient
+   evidence under an ignored `test-results/qa/<YYYY-MM-DD>-<slug>/` or Codex
+   visualization directory.
+4. Inspect each saved image for clipping, overlap, stale status, misleading
+   selection, missing log severity treatment, and canvas/Inspector drift.
+5. Record URL, Git revision and dirty-state note, viewport, prompts/actions,
+   expected and observed results, console/page errors, server errors, and
+   whether the run used mocked SSE or a live provider.
+6. Pair pixels with DOM assertions and canonical model evidence for item names,
+   coordinates, zones, directed connectors, approval state, context totals,
+   and project isolation. A screenshot alone cannot prove hidden semantics.
+7. Redact secrets, credentials, personal data, and raw secret-bearing model
+   responses. Raw model thought is debugging evidence only and must remain
+   labeled unverified.
+
+Link every evidence file from the QA report. Do not commit transient captures
+unless the user or a durable report explicitly requires checked-in artifacts.
+
 ## User-friendliness (1–5)
 
 | # | Dimension | 1 | 5 |

@@ -1,0 +1,79 @@
+name: Live agent evaluations
+
+on:
+  workflow_dispatch:
+    inputs:
+      sample_size:
+        description: Stratified live evaluation sample size
+        required: true
+        default: "20"
+        type: choice
+        options:
+          - "10"
+          - "20"
+          - "50"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-evals-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    name: Live and DeepEval suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OPENCODE_KEY: ${{ secrets.OPENCODE_KEY }}
+      OPENCODE_JUDGE_MODEL: glm-5.3
+      DEEPEVAL_TELEMETRY_OPT_OUT: "1"
+      CONFIDENT_TRACE_VERBOSE: "0"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Require live provider credentials
+        run: |
+          if [ -z "$OPENCODE_KEY" ]; then
+            echo "::error::OPENCODE_KEY is required. Live and DeepEval checks were not run."
+            exit 1
+          fi
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v9
+        with:
+          enable-cache: true
+          cache-dependency-glob: server/uv.lock
+
+      - name: Install Python
+        run: uv python install 3.13
+
+      - name: Sync dependencies
+        working-directory: server
+        run: uv sync --extra dev --extra eval --frozen
+
+      - name: Run deterministic eval scorer
+        run: make eval
+
+      - name: Run live API and canvas QA
+        run: make test-live
+
+      - name: Run stratified live evaluation
+        run: make eval-live N=${{ inputs.sample_size }}
+
+      - name: Run DeepEval
+        run: make eval-deepeval
+
+      - name: Upload evaluation evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: live-evals-${{ github.run_id }}
+          path: |
+            docs/qa-reports/
+            .deepeval/
+            server/.deepeval/
+          if-no-files-found: warn
+          retention-days: 14
